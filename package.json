@@ -8,6 +8,7 @@
     "start": "node server.js",
     "dev:api": "node --watch server.js",
     "dev:ui": "vite",
+    "dev:design": "node scripts/design-preview/start.mjs",
     "build": "vite build",
     "preview": "vite preview",
     "db:migrate": "psql $DATABASE_URL -f db/schema.sql",

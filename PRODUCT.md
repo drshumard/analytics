@@ -18,11 +18,24 @@ schema, dashboard, webhook key, AI tools and all.
 Per funnel it provides:
 
 - **Daily metrics dashboard** — ad spend + funnel event counts per day, custom
-  metrics (formula columns), saved column sets ("lenses"), summary cards with
-  sparklines, A/B split-test view, board/list views, manual day editor (admin).
-  Loads the newest 400 days; table scrolls in its own box with a sticky header +
-  Day/Date columns. Date picker (scopes the cards only): today, yesterday, 7/30
-  days, month/quarter/year to date, month ranges, custom range.
+  metrics (formula columns), saved column sets ("lenses"), A/B splits and
+  an admin day editor. A full-width top bar links Performance, People, Reports
+  and Tools, with a single navigation menu on small screens.
+  Performance opens to Daily records. Analysis starts with the last 30 Pacific calendar days. Its chart compares a
+  configured metric with the preceding window of the same length. Percentage
+  changes require complete coverage for both periods and a nonzero prior value.
+  The day inspector opens the underlying record. The funnel breakdown shows
+  recorded event volume by stage.
+  Daily records provides paginated list and board views, a calendar filter for a single day or an inclusive date range,
+  and a detail dialog. Mobile lists fit complete date rows to the available screen height and group metrics
+  to fit the width. Above the grid, date controls page through the records or jump directly to a range. Below it,
+  centered arrows, swipes and a metric picker change columns while keeping the same days
+  in view. On phones, tapping a row opens its details. Select mode lets people tap several
+  rows and analyze the chosen days together. Choosing a new reporting period restores the calendar
+  comparison. For split-enabled funnels, Analysis also compares multiple variants
+  and metrics side by side. The comparison uses the active period or selected days,
+  per-variant event counts, and the test start date. Rate rows use ratios of totals.
+  Differences require matching dates, and partial coverage is shown per cell.
 - **AI Insights chat** — a Claude-powered analyst with ~15 tools over the funnel's
   data (metrics, rollups, journeys, segments, live Facebook Ads API, GHL pipelines
   for the main funnel), with per-user durable memory.
@@ -53,7 +66,7 @@ Per funnel it provides:
                                                       ├─ public  schema = analytics funnel (+ shared control tables)
                                                       ├─ native  schema = native funnel
                                                       └─ <key>   schema = each provisioned funnel
- React dashboard (frontend/App.jsx, single file ~5.7k lines, Vite build → public/)
+ React dashboard (frontend/App.jsx and PerformanceSummary.jsx, Vite build → public/)
 ```
 
 - **One Express server** (`server.js`) serves API + the built frontend from
@@ -157,10 +170,30 @@ UTC** — shift accordingly).
 
 **A/B variants** (any funnel with `funnels.split_test` on — toggled in Funnel
 settings or at New Funnel; analytics + native are on): `metadata.variant` on
-registrations (webhook `"variant": "A"|"B"`; Stealth-stamped on the main funnel),
+registrations (webhook `"variant": "A"|"B"|"C"`; Stealth-stamped on the main funnel),
 inherited forward-only to downstream events via email/phone; `app_settings` A/B
-start cutoff; dashboard All/A/B/Undetected toggle + A/B settings menu shown only
+start cutoff; dashboard All/A/B/(C)/Undetected toggle + A/B settings menu shown only
 when `split_test`; `get_variant_funnel` AI tool does the math correctly.
+**A letter means one page, permanently** (`VARIANTS` in `server.js`) — a new page
+gets the next letter, never a reused one, so history keeps its meaning. Main
+funnel: A = `/webinar`, B = `/webinar-page` (GHL split test 2026-06-03 → 2026-11-23),
+C = `/registration` (own campaign since 2026-11-23 ~17:35 UTC; the first 19 events
+were re-stamped B→C from pageviews, marker `metadata.variant_fixed_from`). The C
+toggle appears once a funnel has C data.
+
+**Per-variant ad spend:** when each variant runs under its own campaigns,
+`app_settings` key `campaign_variants` = `{ "since": "YYYY-MM-DD", "map":
+{ "<campaign id>": "A"|"B"|"C" } }` (set via SQL — no UI yet). Every spend sync
+then also stores each mapped variant's spend + link clicks for dates ≥ `since`
+in `variant_splits.fb_spend` / `.fb_link_clicks` (`syncVariantSpend`). In a
+variant view the spend columns show on those days ("—" elsewhere, with a divider
+row where the split starts); spend-based summary cards are computed over the
+split days only and say so ("since Nov 25 · 3 of 30 days"); a variant with no
+split days (e.g. B) hides them. Backfill a day with
+Recalculate spend (`POST /api/refresh-date`). Main funnel: split runs from
+2026-11-24 (lookalike → A, `1 | 02/13` → C). 2026-11-23 carries a hand-set C
+value ($477.47 / 289 clicks = that campaign's hourly spend after its ~9:35 AM LA
+switch to `/registration`); the sync never rewrites days before `since`.
 
 **Page Views** (`reg_page_visits`): distinct tracked visitors (`contact_id`) per
 LA day who loaded any URL in the funnel's counted-page list (`app_settings`
@@ -344,6 +377,9 @@ counters + refinalize + cache), `set_metric_override`, `link_identity`,
 |---|---|
 | `server.js` (~7.6k) | everything server: config registry (~line 30-200), auth (~540-700), webhook ingest (~840-1100), dedup engine (~1560-1750), finalize (~1850-1980), dashboard API (~2100-2300), admin endpoints (reset-link, funnel-users/invite, provisioning, columns ~2500-2900), FB cron wiring (~2850-3000), insights metrics assembly (~3300-3700), AI tools + chat (~4300-5450), AI worker (~5450-6100), static serving + boot (~7300+) |
 | `frontend/App.jsx` (~5.6k) | the whole dashboard: config (`applyFunnelColumns` ~line 280-360), api client (~60-260), auth screens + recovery (~1490-1700), main dashboard component, admin modals (NewFunnel/Columns/FunnelAccess/ResetLink ~2700-3100), day editor, CRM, insights chat UI |
+| `frontend/PerformanceSummary.jsx` | Metric selection, connected day inspector and period comparison. `PeriodChart.jsx` renders the series, `FunnelBreakdown.jsx` shows the event stages and `reporting-period.js` aligns calendar dates. |
+| `frontend/VariantComparison.jsx` | Multi-metric variant matrix, baseline selection and metric chooser. `variant-comparison-data.js` builds attributable values and reporting coverage. |
+| `frontend/DailyRecords.jsx` | Paginated list and board, record selection and daily detail dialog. |
 | `fb-sync.js` | Graph insights fetch + per-schema write |
 | `tracking/shumard.js` | first-party tracker (main site) |
 | `hyros.js` | legacy import tooling |

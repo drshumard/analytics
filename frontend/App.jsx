@@ -4,9 +4,19 @@
 // ============================================================================
 
 import { useState, useEffect, useCallback, useMemo, useRef } from "react";
+import PerformanceSummary from "./PerformanceSummary.jsx";
+import VariantComparison from "./VariantComparison.jsx";
+import { buildVariantComparison } from "./variant-comparison-data.js";
+import { dayTime, periodLabel, reportingDays, reportingWindow } from "./reporting-period.js";
 import DatePicker from "react-datepicker";
 import "react-datepicker/dist/react-datepicker.css";
-import { parse, startOfDay, endOfDay, subDays, startOfMonth, endOfMonth } from "date-fns";
+import "./report-views.css";
+import "./workspace-shell.css";
+import DailyRecords from "./DailyRecords.jsx";
+import RecordDatePicker from "./RecordDatePicker.jsx";
+import "./daily-performance.css";
+import "./report-navigation.css";
+import { parse, startOfMonth, endOfMonth } from "date-fns";
 import { createClient } from "@supabase/supabase-js";
 import { ThinkingOrb } from "thinking-orbs";
 
@@ -121,9 +131,9 @@ const api = {
     if (!res.ok) throw new Error(data.error || data.detail || `Failed: ${res.status}`);
     return data;
   },
-  async getSalesPages() {
-    const headers = await getAuthHeaders();
-    const res = await fetch(`${API_BASE}/api/sales-pages`, { headers });
+  async getSalesPages(funnel = getActiveFunnel(), signal) {
+    const headers = await getAuthHeaders(funnel);
+    const res = await fetch(`${API_BASE}/api/sales-pages`, { headers, signal });
     if (!res.ok) throw new Error(`Failed: ${res.status}`);
     return res.json();
   },
@@ -178,9 +188,10 @@ const api = {
     if (!res.ok) throw new Error(`Failed to delete: ${res.status}`);
     return res.json();
   },
-  async getEvents(limit = 100, type = "") {
-    const url = `${API_BASE}/api/activity?limit=${limit}${type ? `&type=${type}` : ""}`;
-    const res = await fetch(url, { headers: getFunnelHeaders() });
+  async getEvents(funnel, type, signal) {
+    const params = new URLSearchParams({ limit: "100" });
+    if (type) params.set("type", type);
+    const res = await fetch(`${API_BASE}/api/activity?${params}`, { headers: { "X-Funnel": funnel }, signal });
     if (!res.ok) throw new Error(`Failed to fetch events: ${res.status}`);
     return res.json();
   },
@@ -307,13 +318,13 @@ const api = {
     if (!res.ok) { const e = await res.json().catch(() => ({})); throw new Error(e.error || `Finalize failed: ${res.status}`); }
     return res.json();
   },
-  async getCrmContacts(search = "", stage = "", limit = 100, offset = 0, salesPage = "") {
-    const headers = await getAuthHeaders();
+  async getCrmContacts(funnel, search, stage, limit, offset, salesPage, signal) {
+    const headers = await getAuthHeaders(funnel);
     const qs = new URLSearchParams({ limit, offset });
     if (search) qs.set("search", search);
     if (stage) qs.set("stage", stage);
     if (salesPage) qs.set("sales_page", salesPage);
-    const res = await fetch(`${API_BASE}/api/crm/contacts?${qs}`, { headers });
+    const res = await fetch(`${API_BASE}/api/crm/contacts?${qs}`, { headers, signal });
     if (!res.ok) throw new Error(`Failed to fetch contacts: ${res.status}`);
     return res.json();
   },
@@ -323,15 +334,15 @@ const api = {
     if (!res.ok) throw new Error(`Failed to fetch contact: ${res.status}`);
     return res.json();
   },
-  async getCrmStats() {
-    const headers = await getAuthHeaders();
-    const res = await fetch(`${API_BASE}/api/crm/stats`, { headers });
+  async getCrmStats(funnel, signal) {
+    const headers = await getAuthHeaders(funnel);
+    const res = await fetch(`${API_BASE}/api/crm/stats`, { headers, signal });
     if (!res.ok) throw new Error(`Failed to fetch CRM stats: ${res.status}`);
     return res.json();
   },
-  async getEmailReport() {
-    const headers = await getAuthHeaders();
-    const res = await fetch(`${API_BASE}/api/crm/email-report`, { headers });
+  async getEmailReport(funnel, signal) {
+    const headers = await getAuthHeaders(funnel);
+    const res = await fetch(`${API_BASE}/api/crm/email-report`, { headers, signal });
     if (!res.ok) throw new Error(`Failed to fetch email report: ${res.status}`);
     return res.json();
   },
@@ -384,7 +395,7 @@ let FUNNEL_MILESTONES = true;
 const FUNNEL_META = {}; // funnel key → { label, has_fb, sources, events, webinar_milestones } from /api/me/funnels
 const MK_HEAD = ["fb_spend", "fb_link_clicks", "reg_page_visits"];
 const MILESTONE_COLS = ["stayed_45", "stayed_60", "stayed_80"];
-const STATIC_COL_LABELS = { fb_spend: "FB Spend", fb_link_clicks: "Total Reg. Page Visited", reg_page_visits: "Page Views", registrations: "Registra​tions", attended: "Attended", replays: "Replays", viewedcta: "Viewed CTA", clickedcta: "Clicked CTA", stayed_45: "45 min", stayed_60: "60 min", stayed_80: "80 min", total_purchases: "Total Purchases" };
+const STATIC_COL_LABELS = { fb_spend: "FB Spend", fb_link_clicks: "Total Reg. Page Visited", reg_page_visits: "Page Views", registrations: "Registrations", attended: "Attended", replays: "Replays", viewedcta: "Viewed CTA", clickedcta: "Clicked CTA", stayed_45: "45 min", stayed_60: "60 min", stayed_80: "80 min", total_purchases: "Total Purchases" };
 const MK = [];
 const COL_LABELS = {};
 function applyFunnelColumns(meta) {
@@ -415,6 +426,7 @@ const DEFAULT_SUMMARY_CARDS = [
   { label: "Purchases", key: "purchases", agg: "total", format: "number" },
   { label: "Total Replays", key: "replays", agg: "total", format: "number" },
 ];
+
 const summaryMetricOptions = () => [
   { key: "fb_spend", label: "FB Spend", defaultFormat: "currency" },
   { key: "fb_link_clicks", label: "Reg. Page Visits", defaultFormat: "number" },
@@ -488,7 +500,11 @@ const FullScreenLoading = ({ label }) => (
 );
 const fn = "'Geist',-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif";
 const mono = "'Geist Mono',ui-monospace,SFMono-Regular,Menlo,monospace";
-const SUMMARY_CHART_COLORS = ["#0070f3", "#0a7f43", "#6d28d9", "#a35200", "#be123c", "#0f766e"];
+const unavailableMetric = (
+  <span className="unavailable-metric" title="Data unavailable for this day">
+    <span aria-hidden="true">—</span><span className="sr-only">Data unavailable for this day</span>
+  </span>
+);
 const DATE_FILTER_OPTIONS = [
   { value: "today", label: "Today" },
   { value: "yesterday", label: "Yesterday" },
@@ -504,101 +520,11 @@ const DATE_FILTER_OPTIONS = [
 const getSummaryRowValue = (card, row, customs) => {
   if (String(card.key).startsWith("cm:")) {
     const metric = customs.find(custom => `cm:${custom.id}` === card.key);
-    if (!metric) return 0;
-    return Number(evalAllCustoms(customs, row)[metric.name]) || 0;
+    if (!metric) return null;
+    return evalAllCustoms(customs, row)[metric.name] ?? null;
   }
-  return Number(row[card.key]) || 0;
+  return row[card.key] == null ? null : Number(row[card.key]);
 };
-
-function SummarySparkline({ card, rows, customs, formatValue, accent, gradientId }) {
-  const [activeIndex, setActiveIndex] = useState(null);
-  const series = useMemo(() => [...rows]
-    .sort((a, b) => parseMDate(a.date) - parseMDate(b.date))
-    .map(row => ({ date: row.date, value: getSummaryRowValue(card, row, customs) })), [card.key, customs, rows]);
-
-  if (!series.length) {
-    return <div className="summary-sparkline is-empty" aria-label={`${card.label}: no trend data`}><span>No trend data</span></div>;
-  }
-
-  const width = 240;
-  const height = 64;
-  const top = 7;
-  const bottom = 58;
-  const values = series.map(point => point.value);
-  const minimum = Math.min(0, ...values);
-  const rawMaximum = Math.max(0, ...values);
-  const maximum = rawMaximum === minimum ? rawMaximum + 1 : rawMaximum;
-  const span = maximum - minimum || 1;
-  const yFor = value => top + ((maximum - value) / span) * (bottom - top);
-  const xFor = index => series.length === 1 ? width / 2 : (index / (series.length - 1)) * width;
-  const hasTrendLine = series.length > 1;
-  const plotted = series.map((point, index) => ({ x: xFor(index), y: yFor(point.value) }));
-  const linePath = plotted.map((point, index) => `${index === 0 ? "M" : "L"}${point.x.toFixed(2)} ${point.y.toFixed(2)}`).join(" ");
-  const baselineY = yFor(0);
-  const areaPath = hasTrendLine ? `${linePath} L${plotted[plotted.length - 1].x.toFixed(2)} ${baselineY.toFixed(2)} L${plotted[0].x.toFixed(2)} ${baselineY.toFixed(2)} Z` : "";
-  const resolvedActiveIndex = activeIndex === null ? null : Math.min(activeIndex, series.length - 1);
-  const activePoint = resolvedActiveIndex === null ? null : series[resolvedActiveIndex];
-  const activeX = resolvedActiveIndex === null ? 0 : xFor(resolvedActiveIndex);
-  const activePercent = resolvedActiveIndex === null ? 0 : series.length === 1 ? 50 : (resolvedActiveIndex / (series.length - 1)) * 100;
-  const tooltipTransform = activePercent < 18 ? "translateX(0)" : activePercent > 82 ? "translateX(-100%)" : "translateX(-50%)";
-
-  const updateFromPointer = event => {
-    const bounds = event.currentTarget.getBoundingClientRect();
-    const position = Math.max(0, Math.min(bounds.width, event.clientX - bounds.left));
-    setActiveIndex(series.length === 1 ? 0 : Math.round((position / bounds.width) * (series.length - 1)));
-  };
-
-  return (
-    <div
-      className="summary-sparkline"
-      role="group"
-      tabIndex={0}
-      aria-label={`${card.label} trend, ${series.length} data point${series.length === 1 ? "" : "s"}. Use the left and right arrow keys to inspect values.`}
-      onPointerMove={updateFromPointer}
-      onPointerDown={updateFromPointer}
-      onPointerLeave={() => setActiveIndex(null)}
-      onFocus={() => setActiveIndex(current => current === null ? series.length - 1 : current)}
-      onBlur={() => setActiveIndex(null)}
-      onKeyDown={event => {
-        if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
-        event.preventDefault();
-        const direction = event.key === "ArrowRight" ? 1 : -1;
-        setActiveIndex(current => Math.max(0, Math.min(series.length - 1, (current ?? series.length - 1) + direction)));
-      }}
-      style={{ "--summary-chart-accent": accent }}
-    >
-      <svg viewBox={`0 0 ${width} ${height}`} preserveAspectRatio="none" aria-hidden="true" focusable="false">
-        <defs>
-          <linearGradient id={gradientId} x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stopColor={accent} stopOpacity="0.26" />
-            <stop offset="100%" stopColor={accent} stopOpacity="0.03" />
-          </linearGradient>
-        </defs>
-        <line className="summary-sparkline-baseline" x1="0" x2={width} y1={baselineY} y2={baselineY} />
-        {hasTrendLine ? (
-          <>
-            <path className="summary-sparkline-area" d={areaPath} fill={`url(#${gradientId})`} />
-            <path className="summary-sparkline-line" d={linePath} />
-          </>
-        ) : (
-          <circle className="summary-sparkline-single-dot" cx={width / 2} cy={yFor(series[0].value)} r="3.5" />
-        )}
-        {activePoint && (
-          <>
-            <line className="summary-sparkline-rule" x1={activeX} x2={activeX} y1={top} y2={bottom} />
-            <circle className="summary-sparkline-dot" cx={activeX} cy={yFor(activePoint.value)} r="3.5" />
-          </>
-        )}
-      </svg>
-      {activePoint && (
-        <div className="summary-sparkline-readout" role="status" aria-live="polite" style={{ left: `${activePercent}%`, transform: tooltipTransform }}>
-          <span>{fmtDateNice(activePoint.date)}</span>
-          <strong>{formatValue(activePoint.value)}</strong>
-        </div>
-      )}
-    </div>
-  );
-}
 
 function GeistSelect({ value, options, onChange, ariaLabel, className = "", icon }) {
   const [open, setOpen] = useState(false);
@@ -698,7 +624,7 @@ function GeistSelect({ value, options, onChange, ariaLabel, className = "", icon
   );
 }
 
-function GeistDateRangePicker({ filter, onFilterChange, range, onRangeChange }) {
+function GeistDateRangePicker({ filter, onFilterChange, range, onRangeChange, selectedDays = false }) {
   const [open, setOpen] = useState(false);
   const [draftFilter, setDraftFilter] = useState(filter);
   const [draftRange, setDraftRange] = useState(range);
@@ -729,7 +655,7 @@ function GeistDateRangePicker({ filter, onFilterChange, range, onRangeChange }) 
   }, [open]);
 
   const openPicker = () => {
-    setDraftFilter(filter);
+    setDraftFilter(selectedDays ? "" : filter);
     setDraftRange(range);
     setOpen(true);
   };
@@ -768,6 +694,7 @@ function GeistDateRangePicker({ filter, onFilterChange, range, onRangeChange }) 
   };
 
   const label = (() => {
+    if (selectedDays) return "Choose date range";
     if (filter !== "custom") return DATE_FILTER_OPTIONS.find(option => option.value === filter)?.label || "Date range";
     if (!range[0] || !range[1]) return "Custom range";
     const formatDate = (date) => date.toLocaleDateString("en-US", { month: "short", day: "numeric" });
@@ -895,6 +822,7 @@ function useIsMobile(bp = 768) {
   useEffect(() => {
     const mq = window.matchMedia(`(max-width: ${bp}px)`);
     const h = (e) => setM(e.matches);
+    setM(mq.matches);
     mq.addEventListener('change', h);
     return () => mq.removeEventListener('change', h);
   }, [bp]);
@@ -964,14 +892,109 @@ function useDialogFocus() {
   return dialogRef;
 }
 
+function closeHeaderMenus() {
+  document.querySelectorAll("details.mast-disclosure[open]").forEach(menu => { menu.open = false; });
+}
+
+const recordLayouts = [
+  { value: "list", label: "List", icon: "M8 6h12M8 12h12M8 18h12M4 6h.1M4 12h.1M4 18h.1" },
+  { value: "board", label: "Board", icon: "M3 4h7v7H3zM14 4h7v7h-7zM3 15h7v5H3zM14 15h7v5h-7z" },
+];
+
+function RecordLayout({ compact, mode, onChange }) {
+  if (compact) {
+    const current = recordLayouts.find(layout => layout.value === mode) || recordLayouts[0];
+    return <label className="record-layout-picker">
+      <I d={current.icon} size={16} /><span>{current.label}</span><I d="m7 10 5 5 5-5" size={14} />
+      <select aria-label="Record layout" value={current.value} onChange={event => onChange(event.target.value)}>
+        {recordLayouts.map(layout => <option key={layout.value} value={layout.value}>{layout.label}</option>)}
+      </select>
+    </label>;
+  }
+  return <div className="record-layout-switch" role="group" aria-label="Record layout">
+    {recordLayouts.map(layout => <button type="button" key={layout.value} aria-pressed={mode === layout.value} onClick={() => onChange(layout.value)}>
+      <I d={layout.icon} size={15} />{layout.label}
+    </button>)}
+  </div>;
+}
+
+function RecordToolbar({ compact, variant, lens, datePicker, layout, children }) {
+  const [open, setOpen] = useState(false);
+  const trigger = useRef(null);
+  const applied = [variant !== "all" && (variant === "undetected" ? "Undetected" : "Variant " + variant), lens.id !== "default-all" && lens.name].filter(Boolean);
+  return <div className="records-toolbar">
+    {datePicker}
+    {compact ? <button type="button" ref={trigger} className="records-filter-toggle"
+      aria-label={open ? "Close record filters" : `Record filters and settings${applied.length ? ", " + applied.join(", ") : ""}`}
+      aria-expanded={open} aria-controls="records-filter-controls" onClick={() => setOpen(value => !value)}>
+      <I size={16} d={open ? "m5 12 4 4L19 6" : "M3 7h10m4 0h4M3 17h3m4 0h11M13 4v6M7 14v6"} />
+      {open ? "Done" : "Filters"}{!open && applied.length > 0 && <span>{applied.length}</span>}
+    </button> : children}
+    {layout}
+    {compact && applied.length > 0 && !open && <span className="records-filter-context">{applied.join(" · ")}</span>}
+    {compact && <div id="records-filter-controls" className="records-filter-controls" hidden={!open}
+      onKeyDown={event => {
+        if (event.key !== "Escape" || event.defaultPrevented || event.target.closest('[role="dialog"]')) return;
+        setOpen(false);
+        trigger.current?.focus();
+      }}>
+      {children}
+    </div>}
+  </div>;
+}
+
+function HeaderDropdown({ label, trigger, className = "", active = false, children }) {
+  return (
+    <details className={`mast-disclosure ${className}${active ? " has-current" : ""}`} name="mast-navigation"
+      onBlur={event => {
+        if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false;
+      }}
+      onKeyDown={event => {
+        const menu = event.currentTarget;
+        const trigger = menu.querySelector("summary");
+        if (event.defaultPrevented) return;
+        if (event.key === "Escape" && menu.open) {
+          event.preventDefault();
+          event.stopPropagation();
+          menu.open = false;
+          trigger.focus();
+          return;
+        }
+        if (event.target.closest(".geist-select")) return;
+        const direction = { ArrowDown: 1, ArrowUp: -1 }[event.key];
+        if (!direction && !["Home", "End"].includes(event.key)) return;
+        const onTrigger = event.target === trigger;
+        if (!menu.open && !(onTrigger && direction)) return;
+        menu.open = true;
+        const items = [...menu.querySelectorAll(".mast-panel button:not(:disabled)")].filter(item => item.tabIndex >= 0);
+        if (!items.length) return;
+        event.preventDefault();
+        const index = items.indexOf(event.target);
+        if (event.key === "Home" || (onTrigger && direction === 1)) items[0].focus();
+        else if (event.key === "End" || onTrigger) items[items.length - 1].focus();
+        else items[(index + direction + items.length) % items.length].focus();
+      }}
+    >
+      <summary aria-label={label}>{trigger}</summary>
+      <div className="mast-panel">{children}</div>
+    </details>
+  );
+}
+
+function ShumardMark() {
+  return <img className="mast-mark" src="/shumard.svg" alt="" width="30" height="30" />;
+}
+
 export default function App() {
   const isMobile = useIsMobile();
-  const isCompactNav = useIsMobile(1180);
-  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-  const navMenuRef = useRef(null);
-  const navMenuButtonRef = useRef(null);
+  const isCompactNav = useIsMobile(1080);
+  const compactRecordTools = useIsMobile(960);
+  const [quickInsightsOpen, setQuickInsightsOpen] = useState(false);
+  const mainRef = useRef(null);
+  const quickChatTriggerRef = useRef(null);
   const [session, setSession] = useState(null);
   const [userRole, setUserRole] = useState(null);
+  const roleRequestRef = useRef(0);
   const [activeFunnel, setActiveFunnelState] = useState(() => getActiveFunnel());
   const [allowedFunnels, setAllowedFunnels] = useState([activeFunnel]);
   const [variantFilter, setVariantFilter] = useState("all"); // 'all' | 'A' | 'B' | 'undetected' — split-test toggle (funnels with variant data)
@@ -1000,38 +1023,66 @@ export default function App() {
   const [customs, setCustoms] = useState([]);
   const [loading, setLoading] = useState(true);
   const [view, setView] = useState("dash");
+  const previousView = useRef(view);
   const [viewMode, setViewMode] = useState("list");
-  // Default: Last 7 Days on desktop, Today on mobile.
-  const [dateFilter, setDateFilter] = useState(() =>
-    (typeof window !== 'undefined' && window.innerWidth <= 768) ? "today" : "7"
-  );
+  const [dateFilter, setDateFilter] = useState("30");
+  const [reportTab, setReportTab] = useState("records");
+  const [analysisMode, setAnalysisMode] = useState("trends");
+  const [recordToOpen, setRecordToOpen] = useState(null);
+  const analysisTabRef = useRef(null);
+  useEffect(() => {
+    if (reportTab === "records") setRecordToOpen(null);
+  }, [reportTab]);
   const [dateRange, setDateRange] = useState([null, null]);
   const [toast, setToast] = useState(null);
   const [editCM, setEditCM] = useState(null);
   const [delConfirm, setDelConfirm] = useState(null);
   const [delCM, setDelCM] = useState(null);
   const [editRow, setEditRow] = useState(null);
-  const [search, setSearch] = useState("");
-  useEffect(() => {
-    if (isMobile) setSearch("");
-  }, [isMobile]);
-  const [events, setEvents] = useState([]);
+  const [recordDateRange, setRecordDateRange] = useState(null);
+  const [activityResult, setActivityResult] = useState(null);
   const [evFilter, setEvFilter] = useState("");
+  const activityConfig = FUNNEL_META[activeFunnel];
+  const eventTypes = new Map((activityConfig?.events || DEFAULT_EVENTS).map(event => [event.column_name, event.display_label]));
+  eventTypes.set("purchases", "Purchases");
+  if (activityConfig?.webinar_milestones ?? true) eventTypes.set("stayeduntil", "Webinar milestones");
+  const activityFilter = eventTypes.has(evFilter) ? evFilter : "";
+  const currentActivity = activityResult?.funnel === activeFunnel && activityResult.type === activityFilter ? activityResult : null;
+  const events = currentActivity?.rows || [];
+  const reportDetailRequest = useRef(0);
+  useEffect(() => {
+    if (evFilter !== activityFilter) setEvFilter(activityFilter);
+  }, [evFilter, activityFilter]);
+  useEffect(() => {
+    setActivityResult(null);
+    if (view !== "events") return;
+    const controller = new AbortController();
+    api.getEvents(activeFunnel, activityFilter, controller.signal).then(response => {
+      if (!controller.signal.aborted) setActivityResult({ funnel: activeFunnel, type: activityFilter, rows: response.data || [] });
+    }).catch(() => {
+      if (!controller.signal.aborted) setActivityResult({ funnel: activeFunnel, type: activityFilter, error: "Activity could not be loaded." });
+    });
+    return () => controller.abort();
+  }, [view, activeFunnel, activityFilter]);
   // CRM (people spine: tracking_contacts ⋈ events by email)
   const [crmContacts, setCrmContacts] = useState([]);
   const [crmStats, setCrmStats] = useState(null);
-  const [crmTotal, setCrmTotal] = useState(0);
+  const [crmTotal, setCrmTotal] = useState(null);
   const [crmOffset, setCrmOffset] = useState(0);
   const [crmSearch, setCrmSearch] = useState("");
   const [crmStage, setCrmStage] = useState("");
   const [crmSalesPage, setCrmSalesPage] = useState("");   // sales-page filter (label) or ""
   const [salesPages, setSalesPages] = useState(null);     // { map, isDefault, default } or null
   const [salesEditorOpen, setSalesEditorOpen] = useState(false);
-  const [crmLoading, setCrmLoading] = useState(false);
+  const [crmLoading, setCrmLoading] = useState(true);
+  const [crmError, setCrmError] = useState("");
+  const [crmRevision, setCrmRevision] = useState(0);
   const [crmContact, setCrmContact] = useState(null);
   const [crmContactTab, setCrmContactTab] = useState("journey");
   const [emailReport, setEmailReport] = useState(null);
-  const [emailReportLoading, setEmailReportLoading] = useState(false);
+  const [emailReportLoading, setEmailReportLoading] = useState(true);
+  const [emailReportError, setEmailReportError] = useState("");
+  const [emailReportRevision, setEmailReportRevision] = useState(0);
   const [emailDrill, setEmailDrill] = useState(null);        // { source, ...clicks } or null
   const [emailDrillLoading, setEmailDrillLoading] = useState(false);
   const [lenses, setLenses] = useState([]);
@@ -1056,21 +1107,26 @@ export default function App() {
   // built on them) have no A/B breakdown, so we drop them from the table/cards.
   const splitOn = !!FUNNEL_META[activeFunnel]?.split_test;
   useEffect(() => { if (!splitOn) setVariantFilter("all"); }, [activeFunnel, splitOn]);
+  const comparingVariants = splitOn && analysisMode === "variants";
   const inVariantView = variantFilter !== "all";
+  // Exception: days where campaigns are mapped to variants carry that variant's own
+  // spend (a variant row's fb_spend is null on every other day — e.g. while one
+  // campaign fed both pages). Table columns show when any day has it ("—" on days
+  // without, plus a divider row where it starts). Spend-based cards are computed
+  // over the split days only and say so, so a total never mixes split and unsplit days.
+  const noVariantSpend = (row) => inVariantView && row.fb_spend == null;
+  const cardUsesSpend = (card) => String(card.key).startsWith("cm:")
+    ? formulaUsesUnsplittable(customs.find(c => `cm:${c.id}` === card.key)?.formula)
+    : UNSPLITTABLE_FIELDS.includes(card.key);
+  // Rows a summary card is computed over.
+  const cardRows = (card) => inVariantView && cardUsesSpend(card) ? effectiveRows.filter(r => r.fb_spend != null) : effectiveRows;
   const isHiddenInVariant = (col) => {
-    if (!inVariantView) return false;
+    if (!inVariantView || tableRows.some(r => r.fb_spend != null)) return false;
     if (col.type === "base") return UNSPLITTABLE_FIELDS.includes(col.key);
     if (col.type === "custom") return formulaUsesUnsplittable(col.cm?.formula);
     return false;
   };
-  const cardHiddenInVariant = (card) => {
-    if (!inVariantView) return false;
-    if (String(card.key).startsWith("cm:")) {
-      const cm = customs.find(c => `cm:${c.id}` === card.key);
-      return formulaUsesUnsplittable(cm?.formula);
-    }
-    return UNSPLITTABLE_FIELDS.includes(card.key);
-  };
+  const cardHiddenInVariant = (card) => inVariantView && cardUsesSpend(card) && cardRows(card).length === 0;
 
   // ─── Column ordering ────────────────────────────────────────────
   const [colOrder, setColOrder] = useState(null);
@@ -1107,14 +1163,17 @@ export default function App() {
       await fetch(`${API_BASE}/api/me/preferences`, { method: "PUT", headers, body: JSON.stringify({ preferences: { col_order: keys } }) });
     } catch { }
   };
+  const lensRequestRef = useRef(null);
   const fetchLenses = async () => {
+    const request = Symbol();
+    lensRequestRef.current = request;
     try {
       const headers = await getAuthHeaders();
       const res = await fetch(`${API_BASE}/api/lenses`, { headers });
       const data = await res.json();
-      setLenses(data.data || []);
-    } catch { /* silent */ }
-    finally { setLensesLoaded(true); }
+      if (lensRequestRef.current === request && res.ok) setLenses(data.data || []);
+    } catch { /* Keep the current lenses on a failed refresh. */ }
+    finally { if (lensRequestRef.current === request) setLensesLoaded(true); }
   };
   const saveLens = async (lens) => {
     try {
@@ -1148,72 +1207,45 @@ export default function App() {
   useEffect(() => {
     const h = (e) => {
       if (lensMenuRef.current && !lensMenuRef.current.contains(e.target)) setLensMenuOpen(false);
-      document.querySelectorAll(".navbar-dropdown[open]").forEach(menu => {
+      document.querySelectorAll("details.mast-disclosure[open]").forEach(menu => {
         if (!menu.contains(e.target)) menu.removeAttribute("open");
       });
     };
-    document.addEventListener("mousedown", h);
-    return () => document.removeEventListener("mousedown", h);
+    document.addEventListener("pointerdown", h);
+    return () => document.removeEventListener("pointerdown", h);
   }, []);
-  // Close mobile menu on nav
-  useEffect(() => { setMobileMenuOpen(false); }, [view]);
   useEffect(() => {
-    if (!isCompactNav) {
-      if (mobileMenuOpen) setMobileMenuOpen(false);
-      return;
-    }
-    if (!mobileMenuOpen) return;
-    const menu = navMenuRef.current;
-    const previousOverflow = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-    const getFocusable = () => menu ? [...menu.querySelectorAll(
-      'button:not(:disabled), select:not(:disabled), [href], [tabindex]:not([tabindex="-1"])'
-    )] : [];
-    const focusFrame = requestAnimationFrame(() => {
-      const closeButton = menu?.querySelector(".nav-menu-close");
-      (closeButton || getFocusable()[0])?.focus();
-    });
-    const handleKey = (event) => {
-      if (event.key === "Escape") {
-        event.preventDefault();
-        setMobileMenuOpen(false);
-        return;
-      }
-      if (event.key !== "Tab") return;
-      const focusable = getFocusable();
-      if (!focusable.length) return;
-      const first = focusable[0];
-      const last = focusable[focusable.length - 1];
-      if (event.shiftKey && document.activeElement === first) {
-        event.preventDefault();
-        last.focus();
-      } else if (!event.shiftKey && document.activeElement === last) {
-        event.preventDefault();
-        first.focus();
-      }
-    };
-    document.addEventListener("keydown", handleKey);
-    return () => {
-      cancelAnimationFrame(focusFrame);
-      document.removeEventListener("keydown", handleKey);
-      document.body.style.overflow = previousOverflow;
-      navMenuButtonRef.current?.focus();
-    };
-  }, [isCompactNav, mobileMenuOpen]);
+    if (view === previousView.current) return;
+    previousView.current = view;
+    closeHeaderMenus();
+    setQuickInsightsOpen(false);
+    mainRef.current?.focus({ preventScroll: true });
+    window.scrollTo(0, 0);
+  }, [view]);
+  useEffect(() => { closeHeaderMenus(); }, [isCompactNav]);
   const tt = useRef(null);
 
   const flash = useCallback((msg, type = "ok") => { if (tt.current) clearTimeout(tt.current); setToast({ msg, type }); tt.current = setTimeout(() => setToast(null), 3000); }, []);
 
-  const loadData = useCallback(async () => {
+  const dataRequestRef = useRef(null);
+  const loadData = useCallback(async (poll = false) => {
+    if (poll && dataRequestRef.current) return;
+    const request = Symbol();
+    dataRequestRef.current = request;
     try {
       const [mRes, cRes] = await Promise.all([api.getMetrics(400, 0), api.getCustomMetrics()]);
+      if (dataRequestRef.current !== request) return;
       setMetrics(mRes.data || []);
       setCustoms(cRes.data || []);
     } catch (e) {
+      if (dataRequestRef.current !== request) return;
       console.error("Load error:", e);
       flash("Failed to load data", "err");
     } finally {
-      setLoading(false);
+      if (dataRequestRef.current === request) {
+        dataRequestRef.current = null;
+        setLoading(false);
+      }
     }
   }, [flash]);
 
@@ -1228,12 +1260,14 @@ export default function App() {
       if (_event === "PASSWORD_RECOVERY") setRecoveryMode(true);
       setSession(s);
       if (s) fetchRole(s.access_token);
-      else { setUserRole(null); setAuthLoading(false); }
+      else { roleRequestRef.current += 1; setUserRole(null); setAuthLoading(false); }
     });
     return () => subscription.unsubscribe();
   }, []);
 
   const fetchRole = async (token) => {
+    const request = ++roleRequestRef.current;
+    const superseded = () => request !== roleRequestRef.current;
     try {
       // ── Step 1: Discover allowed funnels ────────────────────────────
       // /api/me/funnels does NOT enforce funnel access (it's the bootstrap
@@ -1251,6 +1285,7 @@ export default function App() {
           if (Array.isArray(fd.meta)) for (const m of fd.meta) FUNNEL_META[m.key] = m;
         }
       } catch { /* fall back to analytics */ }
+      if (superseded()) return;
       setAllowedFunnels(allowed);
 
       // Snap activeFunnel to a valid one before any other authenticated call
@@ -1266,8 +1301,10 @@ export default function App() {
       const res = await fetch(`${API_BASE}/api/me`, {
         headers: { Authorization: `Bearer ${token}`, "X-Funnel": active },
       });
+      if (superseded()) return;
       if (res.ok) {
         const data = await res.json();
+        if (superseded()) return;
         setUserRole(data.role || "viewer");
         if (data.preferences?.default_lens_id) setActiveLensId(data.preferences.default_lens_id);
         if (data.preferences?.col_order) setColOrder(data.preferences.col_order);
@@ -1276,7 +1313,10 @@ export default function App() {
       } else {
         setUserRole("viewer");
       }
-    } catch { setUserRole("viewer"); }
+    } catch {
+      if (superseded()) return;
+      setUserRole("viewer");
+    }
     setAuthLoading(false);
   };
 
@@ -1284,56 +1324,119 @@ export default function App() {
   const switchFunnel = useCallback((f) => {
     if (f === activeFunnel) return;
     if (!allowedFunnels.includes(f)) return;
+    roleRequestRef.current += 1;
+    dataRequestRef.current = null;
+    lensRequestRef.current = null;
+    setLoading(true);
+    setMetrics([]);
+    setCustoms([]);
+    setLenses([]);
+    setLensesLoaded(false);
+    setActiveLensId("default-all");
+    setColOrder(null);
+    setQuickInsightsOpen(false);
+    setAbTestStartState(null);
+    setUserRole(null);
+    reportDetailRequest.current += 1;
+    setCrmContact(null);
+    setEmailDrill(null);
+    setSalesEditorOpen(false);
+    setCrmContacts([]);
+    setCrmStats(null);
+    setCrmTotal(null);
+    setCrmOffset(0);
+    setCrmSalesPage("");
+    setSalesPages(null);
+    setEmailReport(null);
     applyFunnelColumns(FUNNEL_META[f]);
     setActiveFunnelLS(f);
     setActiveFunnelState(f);
   }, [activeFunnel, allowedFunnels]);
 
   const isAdmin = userRole === "admin";
+  useEffect(() => {
+    if (userRole === "viewer" && ["entry", "custom", "custom-list", "query", "worker"].includes(view)) setView("dash");
+  }, [userRole, view]);
 
-  // CRM loaders. The list reloads (debounced) when entering the CRM view or when
-  // the search/stage filter changes; opening a row fetches that person's journey.
-  const loadCrm = useCallback(async () => {
-    setCrmLoading(true);
-    try {
-      const list = await api.getCrmContacts(crmSearch, crmStage, CRM_PAGE, crmOffset, crmSalesPage);
-      setCrmContacts(list.data || []);
-      setCrmTotal(list.total || 0);
-    } catch (e) { flash(e.message, "err"); }
-    setCrmLoading(false);
-  }, [crmSearch, crmStage, crmOffset, crmSalesPage]);
-  // Stats scan the whole view, so fetch them once on entering CRM / changing
-  // filters — not on every page turn.
-  const loadCrmStats = useCallback(async () => {
-    try { setCrmStats((await api.getCrmStats()) || null); } catch { /* non-fatal */ }
-  }, []);
+  // Debounce searches, and discard the previous workspace or filter's request.
   useEffect(() => {
     if (view !== "crm") return;
-    const t = setTimeout(loadCrm, 250);
-    return () => clearTimeout(t);
-  }, [view, loadCrm]);
-  useEffect(() => { if (view === "crm") loadCrmStats(); }, [view, loadCrmStats]);
-  // Load the configured sales pages once on entering CRM (for the filter + badges + editor).
-  useEffect(() => { if (view === "crm" && !salesPages) api.getSalesPages().then(setSalesPages).catch(() => {}); }, [view, salesPages]);
-  // Reset to the first page whenever the search/stage/sales-page filter changes.
+    const controller = new AbortController();
+    setCrmLoading(true);
+    setCrmError("");
+    setCrmTotal(null);
+    const timer = setTimeout(async () => {
+      try {
+        const result = await api.getCrmContacts(activeFunnel, crmSearch, crmStage, CRM_PAGE, crmOffset, crmSalesPage, controller.signal);
+        if (controller.signal.aborted) return;
+        setCrmContacts(result.data || []);
+        setCrmTotal(result.total || 0);
+      } catch {
+        if (!controller.signal.aborted) { setCrmContacts([]); setCrmError("People could not be loaded for this workspace."); }
+      } finally {
+        if (!controller.signal.aborted) setCrmLoading(false);
+      }
+    }, 250);
+    return () => { clearTimeout(timer); controller.abort(); };
+  }, [view, activeFunnel, crmSearch, crmStage, crmOffset, crmSalesPage, crmRevision]);
+
+  useEffect(() => {
+    if (view !== "crm") return;
+    const controller = new AbortController();
+    api.getCrmStats(activeFunnel, controller.signal).then(stats => {
+      if (!controller.signal.aborted) setCrmStats(stats);
+    }).catch(() => { if (!controller.signal.aborted) setCrmStats(null); });
+    return () => controller.abort();
+  }, [view, activeFunnel, crmRevision]);
+  useEffect(() => {
+    if (view !== "crm" || salesPages) return;
+    const controller = new AbortController();
+    api.getSalesPages(activeFunnel, controller.signal).then(pages => {
+      if (!controller.signal.aborted) setSalesPages(pages);
+    }).catch(() => {});
+    return () => controller.abort();
+  }, [view, activeFunnel, salesPages]);
   useEffect(() => { setCrmOffset(0); }, [crmSearch, crmStage, crmSalesPage]);
   const openCrmContact = async (row) => {
+    const request = ++reportDetailRequest.current;
     try {
       const data = await api.getCrmContact(row.contact_id || row.email);
+      if (request !== reportDetailRequest.current) return;
       setCrmContactTab("journey");
       setCrmContact(data);
-    } catch (e) { flash(e.message, "err"); }
+    } catch (e) { if (request === reportDetailRequest.current) flash(e.message, "err"); }
   };
-  const loadEmailReport = useCallback(async () => {
+  useEffect(() => {
+    if (view !== "emailreport") return;
+    const controller = new AbortController();
     setEmailReportLoading(true);
-    try { setEmailReport(await api.getEmailReport()); } catch (e) { flash(e.message, "err"); }
-    setEmailReportLoading(false);
-  }, []);
-  useEffect(() => { if (view === "emailreport") loadEmailReport(); }, [view, loadEmailReport]);
+    setEmailReportError("");
+    api.getEmailReport(activeFunnel, controller.signal).then(report => {
+      if (!controller.signal.aborted) setEmailReport(report);
+    }).catch(() => {
+      if (!controller.signal.aborted) {
+        setEmailReport(null);
+        setEmailReportError("The email report could not be loaded for this workspace.");
+      }
+    }).finally(() => { if (!controller.signal.aborted) setEmailReportLoading(false); });
+    return () => controller.abort();
+  }, [view, activeFunnel, emailReportRevision]);
+  const closeEmailDrill = () => {
+    reportDetailRequest.current += 1;
+    setEmailDrill(null);
+  };
   const openEmailDrill = async (source) => {
-    setEmailDrillLoading(true); setEmailDrill({ source, clicks: [] });
-    try { setEmailDrill(await api.getEmailReportClicks(source)); } catch (e) { flash(e.message, "err"); setEmailDrill(null); }
-    setEmailDrillLoading(false);
+    const request = ++reportDetailRequest.current;
+    setEmailDrillLoading(true);
+    setEmailDrill({ source, clicks: [] });
+    try {
+      const result = await api.getEmailReportClicks(source);
+      if (request === reportDetailRequest.current) setEmailDrill(result);
+    } catch (e) {
+      if (request === reportDetailRequest.current) { flash(e.message, "err"); setEmailDrill(null); }
+    } finally {
+      if (request === reportDetailRequest.current) setEmailDrillLoading(false);
+    }
   };
 
   const handleLogin = async (e) => {
@@ -1349,7 +1452,7 @@ export default function App() {
   };
 
   const handleLogout = async () => {
-    setMobileMenuOpen(false);
+    closeHeaderMenus();
     await supabase.auth.signOut();
     setSession(null);
     setUserRole(null);
@@ -1375,7 +1478,7 @@ export default function App() {
   };
 
   useEffect(() => { loadData(); fetchLenses(); }, [loadData]);
-  useEffect(() => { const i = setInterval(loadData, 30000); return () => clearInterval(i); }, [loadData]);
+  useEffect(() => { const i = setInterval(() => loadData(true), 30000); return () => clearInterval(i); }, [loadData]);
   // A/B test start cutoff (per funnel) — refetch on mount + funnel switch.
   useEffect(() => {
     let cancelled = false;
@@ -1398,7 +1501,7 @@ export default function App() {
       const r = await api.linkIdentity({ alias_email: aliasEmail, canonical_email: canonicalEmail });
       flash(`Linked ${aliasEmail} → ${canonicalEmail}${r.variant ? ` · counts as variant ${r.variant}` : " (registrant has no variant yet)"}`);
       loadData();
-      if (view === "crm") loadCrm();
+      if (view === "crm") setCrmRevision(value => value + 1);
     } catch (e) { flash(e.message, "err"); }
   };
 
@@ -1407,7 +1510,10 @@ export default function App() {
   const funnelMountedRef = useRef(false);
   useEffect(() => {
     if (!funnelMountedRef.current) { funnelMountedRef.current = true; return; }
-    setVariantFilter("all"); // variant toggle is per-funnel; reset on switch
+    setRecordDateRange(null);
+    setVariantFilter("all");
+    setAnalysisMode("trends");
+    setReportTab("records");
     if (session?.access_token) fetchRole(session.access_token);
     loadData();
     fetchLenses();
@@ -1522,67 +1628,40 @@ export default function App() {
     ? metrics
     : metrics.map(m => (m.variants && m.variants[variantFilter]) ? { ...m, ...m.variants[variantFilter] } : m);
 
-  const filtered = viewMetrics.filter(m => {
-    if (search) {
-      const s = search.toLowerCase();
-      if (!(m.date.includes(s) || (m.day || "").toLowerCase().includes(s) || fmtDateNice(m.date).toLowerCase().includes(s))) return false;
-    }
-    return true;
-  });
+  const tableRows = recordDateRange ? viewMetrics.filter(row => {
+    const time = dayTime(row.date);
+    return time >= recordDateRange.start && time <= recordDateRange.end;
+  }) : viewMetrics;
+  // The spend boundary belongs to the full variant history.
+  const spendStart = inVariantView ? [...viewMetrics].reverse().find(r => r.fb_spend != null)?.date : null;
 
-  // tableRows = rows matching the search box only. The table always shows
-  // the full list so users can pick any day regardless of the card filter.
-  const tableRows = filtered;
-
-  // displayRows = search + date filter. Drives summary cards / totals when
-  // no rows are explicitly selected.
-  const displayRows = filtered.filter(m => {
-    const d = parseMDate(m.date);
-    const today = parseMDate(getLADate()); // LA-pinned "today", not browser-local
-    if (dateFilter === "today" && d.getTime() !== today.getTime()) return false;
-    if (dateFilter === "yesterday" && d.getTime() !== subDays(today, 1).getTime()) return false;
-    if (dateFilter === "7" && d < subDays(today, 7)) return false;
-    if (dateFilter === "30" && d < subDays(today, 30)) return false;
-    if (dateFilter === "mtd" && d < new Date(today.getFullYear(), today.getMonth(), 1)) return false;
-    if (dateFilter === "qtd" && d < new Date(today.getFullYear(), Math.floor(today.getMonth() / 3) * 3, 1)) return false;
-    if (dateFilter === "ytd" && d < new Date(today.getFullYear(), 0, 1)) return false;
-    if (dateFilter === "custom") {
-      const [start, end] = dateRange;
-      if (start && d < startOfDay(start)) return false;
-      if (end && d > endOfDay(end)) return false;
-    }
-    return true;
-  });
-
-  // When rows are selected, scope cards to that set only.
-  // Otherwise fall back to the date-filtered card view. Selection is sourced
-  // from tableRows (which ignores the date filter), so a selected day is
-  // honored even if it's outside the current card-scope filter.
-  const effectiveRows = selectedDates.size > 0
-    ? tableRows.filter(r => selectedDates.has(r.date))
-    : displayRows;
+  const reportPeriod = reportingWindow(dateFilter, dateRange, getLADate());
+  const showingComparison = view === "dash" && reportTab === "analysis" && comparingVariants;
+  const showingTrends = view === "dash" && reportTab === "analysis" && !comparingVariants;
+  const comparisonData = useMemo(() => showingComparison ? buildVariantComparison({
+    rows: metrics, period: reportPeriod, selectedDates, testStart: abTestStart,
+    cards: summaryCards, baseMetrics: summaryMetricOptions(), customs, evaluateCustoms: evalAllCustoms,
+  }) : null, [showingComparison, activeFunnel, metrics, reportPeriod.start, reportPeriod.end, selectedDates, abTestStart, summaryCards, customs]);
+  const dayPairs = showingTrends ? reportingDays(viewMetrics, selectedDates, reportPeriod) : [];
+  const effectiveRows = dayPairs.filter(d => d.row).map(d => d.row).reverse();
 
   // Toggle/extend selection. Shift-click extends from the anchor row to the
   // clicked row across the currently visible rows; plain click toggles.
   const toggleRowSelection = useCallback((date, shiftKey) => {
+    const previousAnchor = selectionAnchorRef.current;
+    selectionAnchorRef.current = date;
+    const anchorIndex = shiftKey && previousAnchor !== date ? tableRows.findIndex(row => row.date === previousAnchor) : -1;
+    const dateIndex = anchorIndex === -1 ? -1 : tableRows.findIndex(row => row.date === date);
     setSelectedDates(prev => {
       const next = new Set(prev);
-      if (shiftKey && selectionAnchorRef.current && selectionAnchorRef.current !== date) {
-        const dates = tableRows.map(r => r.date);
-        const a = dates.indexOf(selectionAnchorRef.current);
-        const b = dates.indexOf(date);
-        if (a !== -1 && b !== -1) {
-          const [lo, hi] = a < b ? [a, b] : [b, a];
-          for (let i = lo; i <= hi; i++) next.add(dates[i]);
-        } else if (next.has(date)) next.delete(date); else next.add(date);
-      } else if (next.has(date)) {
-        next.delete(date);
-      } else {
-        next.add(date);
-      }
+      if (dateIndex !== -1) {
+        const start = Math.min(anchorIndex, dateIndex);
+        const end = Math.max(anchorIndex, dateIndex);
+        for (let i = start; i <= end; i++) next.add(tableRows[i].date);
+      } else if (next.has(date)) next.delete(date);
+      else next.add(date);
       return next;
     });
-    selectionAnchorRef.current = date;
   }, [tableRows]);
 
   const clearSelection = useCallback(() => {
@@ -1590,46 +1669,58 @@ export default function App() {
     selectionAnchorRef.current = null;
   }, []);
 
-  // Drop the selection when the search changes (selected rows may have
-  // dropped out of the visible table). Date filter changes don't clear it
-  // since the table no longer narrows by date.
-  useEffect(() => {
-    setSelectedDates(new Set());
-    selectionAnchorRef.current = null;
-  }, [search]);
+  function changeRecordDateRange(next) {
+    if (recordDateRange?.start === next?.start && recordDateRange?.end === next?.end) return;
+    setRecordDateRange(next);
+    clearSelection();
+  }
+  useEffect(() => { clearSelection(); }, [activeFunnel, clearSelection]);
 
   const saveSummaryCards = async (cards) => {
+    const headers = await getAuthHeaders();
+    const result = await fetch(`${API_BASE}/api/me/preferences`, {
+      method: "PUT", headers, body: JSON.stringify({ preferences: { summary_cards: cards } }),
+    });
+    if (!result.ok) throw new Error("Couldn’t save your summary cards. Please try again.");
     setSummaryCards(cards);
-    try {
-      const headers = await getAuthHeaders();
-      await fetch(`${API_BASE}/api/me/preferences`, { method: "PUT", headers, body: JSON.stringify({ preferences: { summary_cards: cards } }) });
-    } catch { }
+    setSummaryEditorOpen(false);
+    flash("Summary cards updated");
   };
 
   const formatSummaryVal = (val, format) => {
-    if (format === "currency") return `$${val.toLocaleString("en-US", { maximumFractionDigits: 2 })}`;
+    if (format === "currency") return val.toLocaleString("en-US", { style: "currency", currency: "USD" });
     if (format === "decimal") return val.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
     return val.toLocaleString("en-US", { maximumFractionDigits: 1 });
   };
 
-  const getSummaryCardVal = (card) => {
-    if (effectiveRows.length === 0) return formatSummaryVal(0, card.format);
-    const values = effectiveRows.map(row => getSummaryRowValue(card, row, customs));
-    const sum = values.reduce((total, value) => total + value, 0);
-    const raw = card.agg === "avg" ? sum / effectiveRows.length : sum;
-    return formatSummaryVal(Math.round(raw * 100) / 100, card.format);
-  };
-
-  // % change compares recent half vs older half. With an active selection
-  // it's not meaningful (sample is too small / arbitrary), so we suppress it.
-  const half = Math.floor(displayRows.length / 2);
-  const recent = displayRows.slice(0, half || 1);
-  const older = displayRows.slice(half || 1);
-  const pctChange = (card) => {
-    const rSum = recent.reduce((sum, row) => sum + getSummaryRowValue(card, row, customs), 0);
-    const oSum = older.reduce((sum, row) => sum + getSummaryRowValue(card, row, customs), 0);
-    if (oSum === 0) return null;
-    return Math.round(((rSum - oSum) / oSum) * 100);
+  const buildSummaryMetric = (card, index) => {
+    const splitSpend = inVariantView && cardUsesSpend(card);
+    const read = row => {
+      if (!row || (splitSpend && noVariantSpend(row))) return null;
+      const value = getSummaryRowValue(card, row, customs);
+      return Number.isFinite(value) ? value : null;
+    };
+    const days = dayPairs.map(d => ({
+      time: d.time, date: d.date, priorDate: d.priorDate, available: !!d.row,
+      value: read(d.row), priorValue: read(d.priorRow),
+    }));
+    const current = days.map(d => d.value).filter(v => v !== null);
+    const prior = days.map(d => d.priorValue).filter(v => v !== null);
+    const aggregate = numbers => numbers.length
+      ? numbers.reduce((a, b) => a + b, 0) / (card.agg === "avg" ? numbers.length : 1)
+      : null;
+    const total = aggregate(current), previous = aggregate(prior);
+    const expected = selectedDates.size || reportPeriod.length;
+    const complete = !selectedDates.size && current.length === expected && prior.length === expected;
+    const delta = complete && previous !== 0
+      ? Math.round(1000 * (total - previous) / Math.abs(previous)) / 10 : null;
+    return {
+      ...card, id: card.key + "-" + index, days, delta,
+      value: total === null ? "—" : formatSummaryVal(total, card.format),
+      priorTotal: previous === null ? "—" : formatSummaryVal(previous, card.format),
+      priorLabel: periodLabel(reportPeriod.priorStart, reportPeriod.priorEnd),
+      coverage: current.length < expected ? `${current.length} of ${expected} days ${splitSpend ? "with split spend" : "reported"}` : "",
+    };
   };
 
   // Auth loading
@@ -1643,64 +1734,60 @@ export default function App() {
   // with a one-time session; they MUST set a password here before the dashboard.
   if (session && recoveryMode) return (
     <div style={S.app}><style>{CSS}</style>
-      <div className="auth-shell" style={{ display: "flex", alignItems: "center", justifyContent: "center", minHeight: "100dvh", padding: "32px 16px" }}>
-        <form onSubmit={handleSetPassword} className="login-form" style={{ width: "100%", maxWidth: 380, background: "#fff", borderRadius: 16, padding: "48px 36px", boxShadow: "0 8px 32px rgba(0,0,0,0.08)", border: "1px solid var(--ds-border)" }}>
-          <div style={{ textAlign: "center", marginBottom: 32 }}>
-            <img src="https://portal-drshumard.b-cdn.net/trans_sized.png" alt="Logo" style={{ height: 36, objectFit: "contain", marginBottom: 16 }} />
-            <h1 style={{ fontSize: 24, fontWeight: 600, color: "#171717", margin: 0, letterSpacing: "-0.03em" }}>{LANDED_FROM_INVITE ? "Create your password" : "Set a new password"}</h1>
-            <p style={{ fontSize: 14, color: "#666", marginTop: 8 }}>{LANDED_FROM_INVITE ? "You've been invited to the dashboard — choose a password for " : "for "}{session.user?.email}</p>
+      <main className="auth-shell">
+        <form onSubmit={handleSetPassword} className="login-form">
+          <div className="auth-heading">
+            <span className="auth-mark" aria-label="Shumard" role="img"><ShumardMark /></span>
+            <h1>{LANDED_FROM_INVITE ? "Create your password" : "Set a new password"}</h1>
+            <p>{LANDED_FROM_INVITE ? "You've been invited to the dashboard — choose a password for " : "for "}{session.user?.email}</p>
           </div>
-          {pwError && <div role="alert" style={{ background: "#FFF7F7", color: "#C00", padding: "10px 14px", borderRadius: 8, fontSize: 13, marginBottom: 16, border: "1px solid #F5B7B7" }}>{pwError}</div>}
-          <div style={{ marginBottom: 16 }}>
-            <label htmlFor="new-password" style={{ display: "block", fontSize: 13, fontWeight: 500, color: "#333", marginBottom: 6 }}>New password</label>
-            <input id="new-password" type="password" autoComplete="new-password" value={newPass} onChange={e => setNewPass(e.target.value)} required minLength={8} style={{ width: "100%", padding: "10px 14px", borderRadius: 8, border: "1px solid var(--ds-border-hover)", fontSize: 14, outline: "none", boxSizing: "border-box" }} />
+          {pwError && <div role="alert" className="auth-notice auth-error">{pwError}</div>}
+          <div className="auth-field">
+            <label htmlFor="new-password">New password</label>
+            <AuthPasswordInput id="new-password" visibilityLabel="Show new password" aria-describedby="auth-password-hint" autoComplete="new-password" value={newPass} onChange={e => setNewPass(e.target.value)} required minLength={8} className="auth-input" />
           </div>
-          <div style={{ marginBottom: 24 }}>
-            <label htmlFor="new-password-2" style={{ display: "block", fontSize: 13, fontWeight: 500, color: "#333", marginBottom: 6 }}>Confirm new password</label>
-            <input id="new-password-2" type="password" autoComplete="new-password" value={newPass2} onChange={e => setNewPass2(e.target.value)} required minLength={8} style={{ width: "100%", padding: "10px 14px", borderRadius: 8, border: "1px solid var(--ds-border-hover)", fontSize: 14, outline: "none", boxSizing: "border-box" }} />
+          <div className="auth-field">
+            <label htmlFor="new-password-2">Confirm new password</label>
+            <AuthPasswordInput id="new-password-2" visibilityLabel="Show confirmation password" aria-describedby="auth-password-hint" autoComplete="new-password" value={newPass2} onChange={e => setNewPass2(e.target.value)} required minLength={8} className="auth-input" />
           </div>
-          <button type="submit" disabled={pwSubmitting} aria-busy={pwSubmitting} style={{ ...S.btnDark, width: "100%", justifyContent: "center", padding: "11px 0", borderRadius: 8, fontSize: 14, fontWeight: 600 }}>{pwSubmitting ? "Saving…" : "Save password"}</button>
-          <p style={{ fontSize: 12, color: "var(--ds-gray-600)", textAlign: "center", marginTop: 16, marginBottom: 0 }}>At least 8 characters. You'll stay signed in after saving.</p>
+          <button type="submit" disabled={pwSubmitting} aria-busy={pwSubmitting} className="auth-action auth-primary">{pwSubmitting ? "Saving…" : "Save password"}</button>
+          <p id="auth-password-hint" className="auth-hint">At least 8 characters. You'll stay signed in after saving.</p>
         </form>
-      </div>
+      </main>
     </div>
   );
 
   // Login screen
   if (!session) return (
     <div style={S.app}><style>{CSS}</style>
-      <div className="auth-shell" style={{ display: "flex", alignItems: "center", justifyContent: "center", minHeight: "100dvh", padding: "32px 16px" }}>
-        <form onSubmit={handleLogin} className="login-form" style={{ width: "100%", maxWidth: 380, background: "#fff", borderRadius: 16, padding: "48px 36px", boxShadow: "0 8px 32px rgba(0,0,0,0.08)", border: "1px solid var(--ds-border)" }}>
-          <div style={{ textAlign: "center", marginBottom: 32 }}>
-            <img src="https://portal-drshumard.b-cdn.net/trans_sized.png" alt="Logo" style={{ height: 36, objectFit: "contain", marginBottom: 16 }} />
-            <h1 style={{ fontSize: 24, fontWeight: 600, color: "#171717", margin: 0, letterSpacing: "-0.03em" }}>Welcome back</h1>
-            <p style={{ fontSize: 14, color: "#666", marginTop: 8 }}>Sign in to Shumard Analytics</p>
+      <main className="auth-shell">
+        <form onSubmit={handleLogin} className="login-form">
+          <div className="auth-heading">
+            <span className="auth-mark" aria-label="Shumard" role="img"><ShumardMark /></span>
+            <h1>Welcome back</h1>
+            <p>Sign in to Shumard Analytics</p>
           </div>
-          {authNotice && <div role="status" style={{ background: "#F0F7FF", color: "#0A4A8F", padding: "10px 14px", borderRadius: 8, fontSize: 13, marginBottom: 16, border: "1px solid #BBD6F5" }}>{authNotice}</div>}
-          {authError && <div role="alert" style={{ background: "#FFF7F7", color: "#C00", padding: "10px 14px", borderRadius: 8, fontSize: 13, marginBottom: 16, border: "1px solid #F5B7B7" }}>{authError}</div>}
-          <div style={{ marginBottom: 16 }}>
-            <label htmlFor="auth-email" style={{ display: "block", fontSize: 13, fontWeight: 500, color: "#333", marginBottom: 6 }}>Email</label>
-            <input id="auth-email" type="email" autoComplete="email" value={authEmail} onChange={e => setAuthEmail(e.target.value)} required style={{ width: "100%", padding: "10px 14px", borderRadius: 8, border: "1px solid var(--ds-border-hover)", fontSize: 14, outline: "none", boxSizing: "border-box" }} />
+          {authNotice && <div role="status" className="auth-notice">{authNotice}</div>}
+          {authError && <div role="alert" className="auth-notice auth-error">{authError}</div>}
+          <div className="auth-field">
+            <label htmlFor="auth-email">Email</label>
+            <input id="auth-email" type="email" autoComplete="email" value={authEmail} onChange={e => setAuthEmail(e.target.value)} required className="auth-input" />
           </div>
-          <div style={{ marginBottom: 24 }}>
-            <label htmlFor="auth-password" style={{ display: "block", fontSize: 13, fontWeight: 500, color: "#333", marginBottom: 6 }}>Password</label>
-            <input id="auth-password" type="password" autoComplete="current-password" value={authPass} onChange={e => setAuthPass(e.target.value)} required style={{ width: "100%", padding: "10px 14px", borderRadius: 8, border: "1px solid var(--ds-border-hover)", fontSize: 14, outline: "none", boxSizing: "border-box" }} />
+          <div className="auth-field">
+            <label htmlFor="auth-password">Password</label>
+            <AuthPasswordInput id="auth-password" visibilityLabel="Show password" autoComplete="current-password" value={authPass} onChange={e => setAuthPass(e.target.value)} required className="auth-input" />
           </div>
-          <button type="submit" disabled={authSubmitting} aria-busy={authSubmitting} style={{ ...S.btnDark, width: "100%", justifyContent: "center", padding: "11px 0", borderRadius: 8, fontSize: 14, fontWeight: 600 }}>{authSubmitting ? "Signing in…" : "Sign in"}</button>
-          <div style={{ textAlign: "center", marginTop: 12 }}>
-            <button type="button" onClick={() => { setAuthError(""); setForgotOpen(true); }} style={{ background: "none", border: "none", padding: 0, fontSize: 13, color: "var(--ds-gray-600)", cursor: "pointer", textDecoration: "underline", textUnderlineOffset: 3 }}>Forgot password?</button>
+          <button type="submit" disabled={authSubmitting} aria-busy={authSubmitting} className="auth-action auth-primary">{authSubmitting ? "Signing in…" : "Sign in"}</button>
+          <div className="auth-help">
+            <button type="button" onClick={() => { setAuthError(""); setForgotOpen(true); }} className="auth-forgot">Forgot password?</button>
           </div>
-          <div style={{ display: "flex", alignItems: "center", gap: 12, margin: "20px 0" }}>
-            <div style={{ flex: 1, height: 1, background: "var(--ds-border)" }} />
-            <span style={{ fontSize: 12, color: "var(--ds-gray-600)", fontWeight: 500 }}>or</span>
-            <div style={{ flex: 1, height: 1, background: "var(--ds-border)" }} />
-          </div>
-          <button type="button" onClick={() => supabase.auth.signInWithOAuth({ provider: "google", options: { redirectTo: window.location.origin } })} style={{ ...S.btnLight, width: "100%", justifyContent: "center", padding: "11px 0", borderRadius: 10, fontSize: 14, fontWeight: 600, gap: 10 }}>
-            <svg width="18" height="18" viewBox="0 0 48 48"><path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z" /><path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z" /><path fill="#FBBC05" d="M10.53 28.59a14.5 14.5 0 010-9.18l-7.98-6.19a24.01 24.01 0 000 21.56l7.98-6.19z" /><path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z" /></svg>
+          <div className="auth-divider">or</div>
+          <button type="button" onClick={() => supabase.auth.signInWithOAuth({ provider: "google", options: { redirectTo: window.location.origin } })} className="auth-action auth-secondary">
+            <svg aria-hidden="true" width="18" height="18" viewBox="0 0 48 48"><path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z" /><path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z" /><path fill="#FBBC05" d="M10.53 28.59a14.5 14.5 0 010-9.18l-7.98-6.19a24.01 24.01 0 000 21.56l7.98-6.19z" /><path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z" /></svg>
             Continue with Google
           </button>
         </form>
-      </div>
+      </main>
       {forgotOpen && <ForgotPasswordModal initialEmail={authEmail} onCancel={() => setForgotOpen(false)} onSent={em => { setForgotOpen(false); setAuthNotice(`Password reset link sent to ${em}. Open it promptly — links are single-use.`); }} />}
     </div>
   );
@@ -1711,35 +1798,43 @@ export default function App() {
     </div>
   );
 
-  const effectiveViewMode = isMobile ? "board" : viewMode;
-
-  const navigationGroups = [
-    {
-      label: "Workspace",
-      items: [
-        { id: "dash", label: "Overview", icon: "M4 13h6V4H4v9zm10 7h6V11h-6v9zM4 20h6v-3H4v3zm10-13h6V4h-6v3z" },
-        { id: "crm", label: "People", icon: "M16 21v-2a4 4 0 00-4-4H6a4 4 0 00-4 4v2M9 11a4 4 0 100-8 4 4 0 000 8zm13 10v-2a4 4 0 00-3-3.87m-2-11.96a4 4 0 010 7.75" },
-        { id: "emailreport", label: "Email report", icon: "M4 4h16a2 2 0 012 2v12a2 2 0 01-2 2H4a2 2 0 01-2-2V6a2 2 0 012-2zm18 2l-10 7L2 6" },
-        { id: "events", label: "Activity", icon: "M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2" },
-        { id: "insights", label: "AI insights", icon: "M9.7 17h4.6M12 3v1m6.4 1.6l-.7.7M21 12h-1M4 12H3m3.3-5.7l-.7-.7m2.8 9.9a5 5 0 117.1 0l-.6.6A3.4 3.4 0 0014 18.5V19a2 2 0 11-4 0v-.5c0-.9-.4-1.8-1-2.4l-.6-.6z" },
-      ],
-    },
-    ...(isAdmin ? [{
-      label: "Admin",
-      items: [
-        { id: "query", label: "Data explorer", icon: "M4 7v10c0 2.2 3.6 4 8 4s8-1.8 8-4V7M4 7c0 2.2 3.6 4 8 4s8-1.8 8-4M4 7c0-2.2 3.6-4 8-4s8 1.8 8 4" },
-        { id: "worker", label: "AI worker", icon: "M14.7 6.3a1 1 0 000 1.4l1.6 1.6a1 1 0 001.4 0l3.8-3.8a6 6 0 01-8 8l-6.9 6.9a2.1 2.1 0 01-3-3l6.9-6.9a6 6 0 018-8l-3.8 3.8z" },
-        { id: "custom-list", label: "Metric settings", icon: "M12 15.5a3.5 3.5 0 100-7 3.5 3.5 0 000 7zm0-12v2m0 13v2m8.5-8.5h-2m-13 0h-2m14.5-6l-1.4 1.4M7.4 16.6L6 18m12 0l-1.4-1.4M7.4 7.4L6 6" },
-      ],
-    }] : []),
-  ];
-
-  const viewTitles = {
-    dash: "Overview", entry: editRow ? "Edit entry" : "New entry", crm: "People",
-    emailreport: "Email report", events: "Activity", insights: "AI insights",
-    worker: "AI worker", query: "Data explorer", custom: editCM ? "Edit metric" : "New metric",
-    "custom-list": "Metric settings",
+  const visibleMetricColumns = orderedCols.filter(c => (c.type === "base" ? isColVisible(c.key) : true) && !isHiddenInVariant(c));
+  const compactPriorities = colOrder || ["fb_spend", "registrations", "total_purchases", "attended"];
+  const compactColumns = Array.from(new Set([
+    ...compactPriorities.map(key => visibleMetricColumns.find(c => c.key === key)).filter(Boolean),
+    ...visibleMetricColumns,
+  ]));
+  const recordValue = (column, row, customValues) => {
+    if (column.type === "custom") return noVariantSpend(row) && formulaUsesUnsplittable(column.cm.formula)
+      ? unavailableMetric : fmtVal(customValues[column.cm.name], column.cm.format);
+    if (column.key === "fb_spend") return noVariantSpend(row)
+      ? unavailableMetric : "$" + (Number(row.fb_spend) || 0).toLocaleString("en-US", { minimumFractionDigits: 2 });
+    if ((column.key === "reg_page_visits" || (column.key === "fb_link_clicks" && inVariantView)) && row[column.key] == null) return unavailableMetric;
+    return (Number(row[column.key]) || 0).toLocaleString();
   };
+
+  const recordValues = (row, columns = visibleMetricColumns) => {
+    const customValues = columns.some(c => c.type === "custom") ? evalAllCustoms(customs, row) : {};
+    return Object.fromEntries(columns.map(c => [c.key, recordValue(c, row, customValues)]));
+  };
+
+
+  const mainRoutes = [
+    { id: "dash", label: "Performance", icon: "M4 19V9m7 10V4m7 15v-7" },
+    { id: "crm", label: "People", icon: "M16 21v-2a4 4 0 00-4-4H8a4 4 0 00-4 4v2m10-14a4 4 0 11-8 0 4 4 0 018 0m4 8a4 4 0 013 4v2m-4-18a4 4 0 010 8" },
+  ];
+  const reportRoutes = [
+    { id: "emailreport", label: "Email report", icon: "M3 5h18v14H3zM3 6l9 7 9-7" },
+    { id: "events", label: "Activity", icon: "M2 12h5l3-8 4 16 3-8h5" },
+  ];
+  const toolRoutes = [
+    { id: "insights", label: "AI insights", icon: "M12 3l2.3 6.7L21 12l-6.7 2.3L12 21l-2.3-6.7L3 12l6.7-2.3z" },
+    ...(isAdmin ? [
+      { id: "query", label: "Data explorer", icon: "M4 7v10c0 2.2 3.6 4 8 4s8-1.8 8-4V7M4 7c0 2.2 3.6 4 8 4s8-1.8 8-4M4 7c0-2.2 3.6-4 8-4s8 1.8 8 4" },
+      { id: "worker", label: "AI worker", icon: "M14.7 6.3a1 1 0 000 1.4l1.6 1.6a1 1 0 001.4 0l3.8-3.8a6 6 0 01-8 8l-6.9 6.9a2.1 2.1 0 01-3-3l6.9-6.9a6 6 0 018-8l-3.8 3.8z" },
+      { id: "custom-list", label: "Metric settings", icon: "M4 7h9m4 0h3M4 17h3m4 0h9M13 4v6M7 14v6" },
+    ] : []),
+  ];
 
   const isNavActive = (id) => {
     if (id === "dash") return view === "dash" || view === "entry";
@@ -1747,400 +1842,275 @@ export default function App() {
     return view === id;
   };
 
-  const navigateTo = async (id) => {
-    setMobileMenuOpen(false);
-    document.querySelectorAll(".navbar-dropdown[open]").forEach(menu => menu.removeAttribute("open"));
-    if (id === "events") {
-      try { const r = await api.getEvents(100, evFilter); setEvents(r.data || []); }
-      catch (e) { flash(e.message, "err"); }
-    }
+  const navigateTo = (id) => {
+    reportDetailRequest.current += 1;
+    closeHeaderMenus();
+    setQuickInsightsOpen(false);
+    if (view === id) window.scrollTo(0, 0);
     setView(id);
     setEditRow(null);
     if (id !== "custom") setEditCM(null);
   };
 
+  const workspaceOptions = allowedFunnels.map(value => ({
+    value,
+    label: FUNNEL_META[value]?.label || (value === "analytics" ? "Main funnel" : value === "native" ? "Native funnel" : value),
+  }));
+  const workspaceLabel = workspaceOptions.find(option => option.value === activeFunnel)?.label || activeFunnel;
+  const accountName = session.user.email?.split("@")[0] || "Account";
+  const accountActions = [
+    { label: "Clear cache", icon: "M3 6h18M8 6V4h8v2m-9 0l1 15h8l1-15", run: clearCache },
+    ...(isAdmin ? [
+      { label: finalizing ? "Finalizing…" : "Finalize data", icon: "M12 3v12m0 0l4-4m-4 4l-4-4M5 21h14", run: finalizePastDays, disabled: finalizing },
+      { label: "New funnel", icon: "M12 5v14M5 12h14", run: () => setNewFunnelOpen(true) },
+      { label: "Funnel settings", icon: "M4 7h9m4 0h3M4 17h3m4 0h9M13 4v6M7 14v6", run: () => setSettingsOpen(true) },
+      { label: "Columns", icon: "M3 4h18v16H3zM9 4v16m6-16v16", run: () => setManageColsOpen(true) },
+      { label: "Funnel access", icon: "M15 21v-2a4 4 0 00-4-4H7a4 4 0 00-4 4v2M13 7a4 4 0 11-8 0 4 4 0 018 0m3 5 2 2 4-4", run: () => setAccessOpen(true) },
+      { label: "Password reset link", icon: "M15 7a2 2 0 012 2m4 0a6 6 0 01-7.74 5.74L9 19H7v2H3v-4l7.26-7.26A6 6 0 0121 9z", run: () => setResetLinkOpen(true) },
+    ] : []),
+    { label: "Sign out", icon: "M9 21H5a2 2 0 01-2-2V5a2 2 0 012-2h4M16 17l5-5-5-5M21 12H9", run: handleLogout },
+  ];
+
+  const routeButton = (item, primary = false) => (
+    <button key={item.id} type="button" className={primary ? "mast-route" : "mast-item"}
+      aria-current={isNavActive(item.id) ? "page" : undefined} onClick={() => navigateTo(item.id)}>
+      {!primary && <I d={item.icon} size={16} />}<span>{item.label}</span>
+    </button>
+  );
+  const chevron = <I d="m7 10 5 5 5-5" size={14} sw={1.7} />;
+  const funnelIcon = "M3 5h18l-7 8v6l-4 2v-8z";
+  const funnelControl = workspaceOptions.length > 1 ? (
+    <GeistSelect className="mast-funnel" value={activeFunnel} options={workspaceOptions} ariaLabel="Active workspace" icon={funnelIcon}
+      onChange={next => {
+        const mobileTrigger = document.querySelector(".mast-mobile[open] > summary");
+        closeHeaderMenus();
+        mobileTrigger?.focus({ preventScroll: true });
+        switchFunnel(next);
+      }} />
+  ) : (
+    <span className="mast-single-funnel" title={workspaceLabel}><I d={funnelIcon} size={15} /><span>{workspaceLabel}</span></span>
+  );
+  let displayedRange = periodLabel(reportPeriod.start, reportPeriod.end, true);
+  if (reportTab === "records") {
+    const start = recordDateRange?.start ?? (viewMetrics.length ? dayTime(viewMetrics.at(-1).date) : null);
+    const end = recordDateRange?.end ?? (viewMetrics.length ? dayTime(viewMetrics[0].date) : null);
+    displayedRange = start !== null && end !== null ? periodLabel(start, end, true) : "";
+  } else if (selectedDates.size) {
+    displayedRange = `${selectedDates.size} selected ${selectedDates.size === 1 ? "day" : "days"}`;
+  }
+  const periodPicker = <GeistDateRangePicker filter={dateFilter} selectedDays={selectedDates.size > 0} onFilterChange={value => { clearSelection(); setDateFilter(value); }} range={dateRange} onRangeChange={setDateRange} />;
+  const newEntry = view === "dash" && isAdmin && (
+    <button type="button" className="mast-primary" onClick={() => navigateTo("entry")}><I d="M12 5v14M5 12h14" size={15} /><span>New entry</span></button>
+  );
+  const quickInsights = view !== "insights" && view !== "worker" && (
+    <button type="button" className="mast-item" aria-haspopup="dialog" onClick={event => {
+      quickChatTriggerRef.current = event.currentTarget.closest("details")?.querySelector("summary");
+      closeHeaderMenus();
+      setQuickInsightsOpen(true);
+    }}><I d="M21 11a8 8 0 01-8 8H8l-5 3V11a9 9 0 0118 0zM8 10h8m-8 4h5" size={16} /><span>Quick insights</span></button>
+  );
+
   return (
     <div style={S.app}><style>{CSS}</style>
-      <a className="skip-link" href="#app-main">Skip to content</a>
-      <div className="app-layout">
-        <header className="app-navbar">
-          <div className="navbar-main" aria-hidden={isCompactNav && mobileMenuOpen ? "true" : undefined} inert={isCompactNav && mobileMenuOpen ? "" : undefined}>
-            <div className="navbar-left">
-              <div className="navbar-brand">
-                <div className="navbar-brand-mark" aria-hidden="true">S</div>
-                <div className="navbar-brand-copy"><strong>Shumard</strong><span>Analytics</span></div>
-              </div>
-              {allowedFunnels.length > 1 && (
-                <div className="navbar-workspace">
-                  <span className="navbar-workspace-label">Workspace</span>
-                  <GeistSelect
-                    className="workspace-geist-select"
-                    value={activeFunnel}
-                    onChange={switchFunnel}
-                    ariaLabel="Active workspace"
-                    options={allowedFunnels.map(f => ({ value: f, label: FUNNEL_META[f]?.label || (f === "analytics" ? "Main funnel" : f === "native" ? "Native funnel" : f) }))}
-                  />
-                </div>
-              )}
-              <span className="navbar-current">{viewTitles[view] || "Analytics"}</span>
-            </div>
-
-            <nav className="navbar-routes" aria-label="Primary navigation">
-              {navigationGroups[0].items.map(item => (
-                <button key={item.id} className={`navbar-route${isNavActive(item.id) ? " is-active" : ""}`} onClick={() => navigateTo(item.id)} aria-current={isNavActive(item.id) ? "page" : undefined}>
-                  <span>{item.label}</span>
-                </button>
-              ))}
+      <div className={`app-layout analytics-layout${view === "dash" ? " overview-layout" : ""}`}>
+        <a className="skip-link" href="#app-main">Skip to content</a>
+        <header className="workspace-masthead">
+          <button type="button" className="mast-brand" onClick={() => navigateTo("dash")} aria-label="Shumard performance">
+            <ShumardMark /><span className="mast-brand-label">Shumard{isCompactNav && <small>{workspaceLabel}</small>}</span>
+          </button>
+          {!isCompactNav && (
+            <nav className="mast-links" aria-label="Primary navigation">
+              {mainRoutes.map(item => routeButton(item, true))}
+              <HeaderDropdown label="Reports" trigger={<>Reports {chevron}</>} active={reportRoutes.some(item => isNavActive(item.id))}>
+                {reportRoutes.map(item => routeButton(item))}
+              </HeaderDropdown>
+              <HeaderDropdown label="Tools" trigger={<>Tools {chevron}</>} active={toolRoutes.some(item => isNavActive(item.id))}>
+                {toolRoutes.map(item => routeButton(item))}
+                {quickInsights && <div className="mast-divided">{quickInsights}</div>}
+              </HeaderDropdown>
             </nav>
-
-            <div className="navbar-actions">
-              <button className="icon-button" onClick={refreshWebhook} aria-label="Refresh data" title="Refresh data"><I d="M23 4v6h-6M20.5 15a9 9 0 11-2.1-9.4L23 10" size={15} /></button>
-              <button className="icon-button desktop-only" onClick={clearCache} aria-label="Clear cache" title="Clear cache"><I d="M3 6h18M8 6V4h8v2m-9 0l1 15h8l1-15" size={14} /></button>
-
-              {isAdmin && (
-                <details className={`navbar-dropdown desktop-only${navigationGroups[1].items.some(item => isNavActive(item.id)) ? " has-active" : ""}`}>
-                  <summary className="navbar-dropdown-trigger">Admin <I d="M6 9l6 6 6-6" size={13} /></summary>
-                  <div className="navbar-popover admin-popover">
-                    <div className="navbar-popover-label">Administration</div>
-                    {navigationGroups[1].items.map(item => (
-                      <button key={item.id} className={isNavActive(item.id) ? "is-active" : ""} onClick={() => navigateTo(item.id)}><I d={item.icon} size={15} /><span>{item.label}</span></button>
-                    ))}
-                    <div className="navbar-popover-divider" />
-                    <button disabled={finalizing} onClick={(e) => { e.currentTarget.closest("details")?.removeAttribute("open"); finalizePastDays(); }}><I d="M12 3v12m0 0l4-4m-4 4l-4-4M5 21h14" size={15} /><span>{finalizing ? "Finalizing…" : "Finalize data"}</span></button>
-                  </div>
-                </details>
-              )}
-
-              {view === "dash" && isAdmin && (
-                <button className="topbar-text-action" style={S.btnDark} onClick={() => { setEditRow(null); setView("entry"); }}><I d="M12 5v14M5 12h14" size={14} stroke="#fff" sw={2} /><span>New entry</span></button>
-              )}
-
-              <details className="navbar-dropdown account-dropdown desktop-only">
-                <summary className="account-trigger" aria-label="Account menu" title="Account menu"><span className="account-avatar">{(session?.user?.email || "U").charAt(0).toUpperCase()}</span></summary>
-                <div className="navbar-popover account-popover">
-                  <div className="account-popover-identity"><strong>{session?.user?.email?.split("@")[0] || "Account"}</strong><span>{session?.user?.email || ""}</span><small>{isAdmin ? "Administrator" : "Viewer"}</small></div>
-                  <div className="navbar-popover-divider" />
-                  {isAdmin && <button onClick={e => { e.currentTarget.closest("details")?.removeAttribute("open"); setNewFunnelOpen(true); }}><I d="M12 5v14M5 12h14" size={15} /><span>New funnel</span></button>}
-                  {isAdmin && <button onClick={e => { e.currentTarget.closest("details")?.removeAttribute("open"); setSettingsOpen(true); }}><I d="M12 15a3 3 0 100-6 3 3 0 000 6zM19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 11-2.83 2.83l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-4 0v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 11-2.83-2.83l.06-.06A1.65 1.65 0 004.6 15a1.65 1.65 0 00-1.51-1H3a2 2 0 010-4h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 112.83-2.83l.06.06A1.65 1.65 0 009 4.6a1.65 1.65 0 001-1.51V3a2 2 0 014 0v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 112.83 2.83l-.06.06A1.65 1.65 0 0019.4 9a1.65 1.65 0 001.51 1H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.51 1z" size={15} /><span>Funnel settings</span></button>}
-                  {isAdmin && <button onClick={e => { e.currentTarget.closest("details")?.removeAttribute("open"); setManageColsOpen(true); }}><I d="M9 3H5a2 2 0 00-2 2v14a2 2 0 002 2h4m6-18h4a2 2 0 012 2v14a2 2 0 01-2 2h-4M9 3v18m6-18v18" size={15} /><span>Columns</span></button>}
-                  {isAdmin && <button onClick={e => { e.currentTarget.closest("details")?.removeAttribute("open"); setAccessOpen(true); }}><I d="M17 21v-2a4 4 0 00-4-4H5a4 4 0 00-4 4v2M9 11a4 4 0 100-8 4 4 0 000 8zm14 10v-2a4 4 0 00-3-3.87M16 3.13a4 4 0 010 7.75" size={15} /><span>Funnel access</span></button>}
-                  {isAdmin && <button onClick={e => { e.currentTarget.closest("details")?.removeAttribute("open"); setResetLinkOpen(true); }}><I d="M15 7a2 2 0 012 2m4 0a6 6 0 01-7.74 5.74L9 19H7v2H3v-4l7.26-7.26A6 6 0 0121 9z" size={15} /><span>Password reset link</span></button>}
-                  <button onClick={handleLogout}><I d="M9 21H5a2 2 0 01-2-2V5a2 2 0 012-2h4M16 17l5-5-5-5M21 12H9" size={15} /><span>Sign out</span></button>
-                </div>
-              </details>
-
-              <button ref={navMenuButtonRef} className="mobile-menu-toggle" onClick={() => setMobileMenuOpen(p => !p)} aria-label={mobileMenuOpen ? "Close navigation" : "Open navigation"} aria-expanded={mobileMenuOpen}>
-                <I d="M4 6h16M4 12h16M4 18h16" size={18} sw={2} />
-              </button>
-            </div>
-          </div>
-
-          {isCompactNav && mobileMenuOpen && (
-            <>
-              <button className="nav-menu-scrim" tabIndex={-1} aria-label="Close navigation" onClick={() => setMobileMenuOpen(false)} />
-              <div ref={navMenuRef} className="nav-menu-panel" role="dialog" aria-modal="true" aria-label="Navigation menu">
-                <div className="nav-menu-header"><div><strong>Navigation</strong><span>{viewTitles[view] || "Analytics"}</span></div><button className="nav-menu-close" aria-label="Close navigation" onClick={() => setMobileMenuOpen(false)}><I d="M6 18L18 6M6 6l12 12" size={18} sw={2} /></button></div>
-                {allowedFunnels.length > 1 && (
-                  <div className="menu-workspace"><span>Workspace</span><GeistSelect className="menu-workspace-geist-select" value={activeFunnel} onChange={(nextFunnel) => { setMobileMenuOpen(false); switchFunnel(nextFunnel); }} ariaLabel="Active workspace" options={allowedFunnels.map(f => ({ value: f, label: FUNNEL_META[f]?.label || (f === "analytics" ? "Main funnel" : f === "native" ? "Native funnel" : f) }))} /></div>
-                )}
-                <nav className="nav-menu-groups" aria-label="Application navigation">
-                  {navigationGroups.map(group => (
-                    <div className="nav-menu-group" key={group.label}><div className="nav-menu-label">{group.label}</div>{group.items.map(item => <button key={item.id} className={isNavActive(item.id) ? "is-active" : ""} onClick={() => navigateTo(item.id)} aria-current={isNavActive(item.id) ? "page" : undefined}><I d={item.icon} size={16} /><span>{item.label}</span></button>)}</div>
-                  ))}
-                </nav>
-                <div className="nav-menu-footer">
-                  <div className="nav-menu-utilities"><button onClick={() => { setMobileMenuOpen(false); clearCache(); }}><I d="M3 6h18M8 6V4h8v2m-9 0l1 15h8l1-15" size={15} />Clear cache</button>{isAdmin && <button disabled={finalizing} onClick={() => { setMobileMenuOpen(false); finalizePastDays(); }}><I d="M12 3v12m0 0l4-4m-4 4l-4-4M5 21h14" size={15} />{finalizing ? "Finalizing…" : "Finalize data"}</button>}{isAdmin && <button onClick={() => { setMobileMenuOpen(false); setNewFunnelOpen(true); }}><I d="M12 5v14M5 12h14" size={15} />New funnel</button>}{isAdmin && <button onClick={() => { setMobileMenuOpen(false); setSettingsOpen(true); }}><I d="M12 15a3 3 0 100-6 3 3 0 000 6z" size={15} />Funnel settings</button>}{isAdmin && <button onClick={() => { setMobileMenuOpen(false); setManageColsOpen(true); }}><I d="M9 3H5a2 2 0 00-2 2v14a2 2 0 002 2h4m6-18h4a2 2 0 012 2v14a2 2 0 01-2 2h-4M9 3v18m6-18v18" size={15} />Columns</button>}{isAdmin && <button onClick={() => { setMobileMenuOpen(false); setAccessOpen(true); }}><I d="M17 21v-2a4 4 0 00-4-4H5a4 4 0 00-4 4v2M9 11a4 4 0 100-8 4 4 0 000 8zm14 10v-2a4 4 0 00-3-3.87M16 3.13a4 4 0 010 7.75" size={15} />Funnel access</button>}{isAdmin && <button onClick={() => { setMobileMenuOpen(false); setResetLinkOpen(true); }}><I d="M15 7a2 2 0 012 2m4 0a6 6 0 01-7.74 5.74L9 19H7v2H3v-4l7.26-7.26A6 6 0 0121 9z" size={15} />Password reset link</button>}</div>
-                  <div className="nav-menu-account"><span className="account-avatar">{(session?.user?.email || "U").charAt(0).toUpperCase()}</span><div><strong>{session?.user?.email?.split("@")[0] || "Account"}</strong><span>{isAdmin ? "Administrator" : "Viewer"}</span></div><button onClick={handleLogout} aria-label="Sign out" title="Sign out"><I d="M9 21H5a2 2 0 01-2-2V5a2 2 0 012-2h4M16 17l5-5-5-5M21 12H9" size={16} /></button></div>
-                </div>
-              </div>
-            </>
           )}
-        </header>
-
-        <section className="workspace-shell" aria-hidden={isCompactNav && mobileMenuOpen ? "true" : undefined} inert={isCompactNav && mobileMenuOpen ? "" : undefined}>
-          <main id="app-main" className={`main-content${view === "insights" || view === "worker" ? " chat-main" : ""}`} style={view === "insights" || view === "worker" ? { padding: 0, maxWidth: "none", margin: 0 } : S.main}>
-        {view === "dash" && (
-          <div className="fi">
-            <div className="title-row" style={S.titleRow}>
-              <div><h1 style={S.pageTitle}>Performance overview</h1></div>
-              <div className="overview-date-controls">
-                <GeistDateRangePicker filter={dateFilter} onFilterChange={setDateFilter} range={dateRange} onRangeChange={setDateRange} />
-              </div>
-            </div>
-
-            {selectedDates.size > 0 && (() => {
-              const sorted = [...selectedDates].sort((a, b) => parseMDate(a) - parseMDate(b));
-              // "X – Y" only if the selection is the full contiguous range.
-              // Otherwise enumerate (e.g. "Apr 26 and Apr 28").
-              let contiguous = true;
-              for (let i = 1; i < sorted.length; i++) {
-                if ((parseMDate(sorted[i]) - parseMDate(sorted[i - 1])) / 86400000 !== 1) { contiguous = false; break; }
-              }
-              const labels = sorted.map(fmtDateNice);
-              let span;
-              if (labels.length === 1) span = labels[0];
-              else if (contiguous) span = `${labels[0]} – ${labels[labels.length - 1]}`;
-              else if (labels.length === 2) span = `${labels[0]} and ${labels[1]}`;
-              else if (labels.length <= 4) span = `${labels.slice(0, -1).join(", ")} and ${labels[labels.length - 1]}`;
-              else span = `${labels.slice(0, 3).join(", ")} +${labels.length - 3} more`;
-              return (
-                <div role="status" style={{ display: "flex", alignItems: "center", gap: 10, padding: "9px 12px", marginBottom: 12, background: "var(--ds-blue-100)", border: "1px solid var(--ds-border)", borderRadius: 8, fontSize: 13, color: "var(--ds-blue-700)" }}>
-                  <span style={{ fontWeight: 600 }}>Showing {selectedDates.size} selected row{selectedDates.size === 1 ? "" : "s"}</span>
-                  <span aria-hidden="true" style={{ color: "var(--ds-blue-600)" }}>•</span>
-                  <span>{span}</span>
-                  <button onClick={clearSelection} style={{ marginLeft: "auto", background: "transparent", border: "1px solid var(--ds-border-hover)", borderRadius: 6, padding: "3px 10px", fontSize: 12, fontWeight: 500, color: "var(--ds-blue-700)", cursor: "pointer", fontFamily: fn }}>Clear</button>
+          <div className="mast-utilities">
+            {!isCompactNav && <div className="mast-funnel-wrap">{funnelControl}</div>}
+            {!isCompactNav && <button type="button" className="mast-icon" onClick={refreshWebhook} aria-label="Refresh data" title="Refresh data"><I d="M21 4v6h-6M20.5 15a8.5 8.5 0 11-2-9.2L21 9" size={17} /></button>}
+            {!isCompactNav && newEntry}
+            {isCompactNav && (
+              <HeaderDropdown className="mast-mobile" label="Navigation menu" trigger={<>Menu {chevron}</>}>
+                <div className="mast-mobile-workspace"><span>Workspace</span>{funnelControl}</div>
+                <nav aria-label="Primary navigation">
+                  {mainRoutes.map(item => routeButton(item))}
+                  <div className="mast-mobile-group"><h2>Reports</h2>{reportRoutes.map(item => routeButton(item))}</div>
+                  <div className="mast-mobile-group"><h2>Tools</h2>{toolRoutes.map(item => routeButton(item))}{quickInsights}</div>
+                </nav>
+                <div className="mast-mobile-actions">
+                  <button type="button" onClick={() => { closeHeaderMenus(); refreshWebhook(); }}><I d="M21 4v6h-6M20.5 15a8.5 8.5 0 11-2-9.2L21 9" size={15} />Refresh data</button>
+                  {newEntry}
                 </div>
-              );
-            })()}
-
-            <div className="summary-strip" style={{ ...S.strip, position: "relative" }}>
-              {summaryCards.filter(c => !cardHiddenInVariant(c)).map((c, i) => {
-                const pct = selectedDates.size > 0 ? null : pctChange(c);
-                const chartAccent = SUMMARY_CHART_COLORS[i % SUMMARY_CHART_COLORS.length];
-                return (
-                  <div key={`${c.key}-${i}`} className="summary-card" style={S.stripCell}>
-                    <div style={S.stripLabel}>
-                      {c.label}
-                      {c.agg === "avg" && <span style={{ fontSize: 10, color: "var(--ds-gray-600)", fontWeight: 400, marginLeft: 4 }}>(avg)</span>}
-                    </div>
-                    <div className="strip-val-row" style={S.stripValRow}>
-                      <span style={S.stripVal}>{getSummaryCardVal(c)}</span>
-                      {pct !== null && (
-                        <span style={{ ...S.pctBadge, background: pct >= 0 ? "#EAFCFA" : "#FFF1F2", color: pct >= 0 ? "#047857" : "#BE123C" }}>
-                          {pct >= 0 ? "+" : ""}{pct}%
-                          <svg width="12" height="12" viewBox="0 0 12 12" fill="none"><path d={pct >= 0 ? "M3 8L6 4L9 8" : "M3 4L6 8L9 4"} stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" /></svg>
-                        </span>
-                      )}
-                    </div>
-                    <SummarySparkline
-                      card={c}
-                      rows={effectiveRows}
-                      customs={customs}
-                      accent={chartAccent}
-                      gradientId={`summary-gradient-${i}`}
-                      formatValue={value => formatSummaryVal(value, c.format)}
-                    />
-                  </div>
-                );
-              })}
-              {/* Pad the last row with empty cells (white bg) so the grid lines stay
-                  consistent for any card count. Pad to a multiple of 4 (desktop) so
-                  4-col and 2-col layouts both end on a full row. */}
-              {Array.from({ length: (4 - (summaryCards.filter(c => !cardHiddenInVariant(c)).length % 4)) % 4 }).map((_, i) => (
-                <div key={`pad-${i}`} className="strip-pad" style={S.stripCell} aria-hidden="true" />
+              </HeaderDropdown>
+            )}
+            <HeaderDropdown className="mast-account" label={`Account menu for ${accountName}`} trigger={<span className="mast-avatar" aria-hidden="true">{accountName.charAt(0).toUpperCase()}</span>}>
+              <div className="mast-identity"><strong>{session.user.email || accountName}</strong><span>{isAdmin ? "Administrator" : "Viewer"}</span></div>
+              {accountActions.map(action => (
+                <button type="button" key={action.label} className="mast-item" disabled={action.disabled} onClick={event => {
+                  const menu = event.currentTarget.closest("details");
+                  menu.open = false;
+                  menu.querySelector("summary")?.focus({ preventScroll: true });
+                  action.run();
+                }}><I d={action.icon} size={16} /><span>{action.label}</span></button>
               ))}
-              <button
-                onClick={() => setSummaryEditorOpen(true)}
-                title="Edit summary cards"
-                aria-label="Edit summary cards"
-                style={{ position: "absolute", top: 8, right: 8, background: "transparent", border: "1px solid transparent", borderRadius: 6, padding: 4, cursor: "pointer", color: "var(--ds-gray-600)", display: "flex", alignItems: "center", justifyContent: "center", transition: "all 0.15s" }}
-                onMouseEnter={e => { e.currentTarget.style.background = "var(--ds-gray-100)"; e.currentTarget.style.borderColor = "var(--ds-border)"; e.currentTarget.style.color = "var(--ds-gray-700)"; }}
-                onMouseLeave={e => { e.currentTarget.style.background = "transparent"; e.currentTarget.style.borderColor = "transparent"; e.currentTarget.style.color = "var(--ds-gray-600)"; }}
-              >
-                <I d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.066 2.573c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.573 1.066c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.066-2.573c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z" size={14} />
-                <I d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" size={14} />
-              </button>
+            </HeaderDropdown>
+          </div>
+        </header>
+        <section className="workspace-shell">
+          <main ref={mainRef} id="app-main" tabIndex={-1} className={`main-content${view === "insights" || view === "worker" ? " chat-main" : ""}`} style={view === "insights" || view === "worker" ? { padding: 0, maxWidth: "none", margin: 0 } : S.main}>
+        {view === "dash" && (
+          <div className="performance-workbook">
+            <header className="report-mast">
+              <h1 className="sr-only">Funnel performance</h1>
+              <div className="report-pages" role="group" aria-label="Performance views">
+                <button type="button" aria-pressed={reportTab === "records"} onClick={() => setReportTab("records")}>Daily records</button>
+                <button type="button" ref={analysisTabRef} aria-pressed={reportTab === "analysis"} onClick={() => setReportTab("analysis")}>Analysis</button>
+              </div>
+              <div className="report-scope" aria-live="polite">
+                {reportTab === "records" && <strong>{tableRows.length.toLocaleString()} {tableRows.length === 1 ? "record" : "records"}</strong>}
+                {displayedRange && <span>{displayedRange}</span>}
+                <abbr title="Pacific time">PT</abbr>
+                {reportTab === "analysis" && selectedDates.size > 0 && <button className="scope-clear" type="button" onClick={clearSelection}>Clear selection</button>}
+              </div>
+            </header>
+            {reportTab === "analysis" && <div className="analysis-controls">
+              {splitOn && <div className="analysis-mode" role="group" aria-label="Analysis mode">
+                <button type="button" aria-pressed={!comparingVariants} onClick={() => setAnalysisMode("trends")}><I d="M3 17l5-6 4 3 8-9" size={16} />Metric trends</button>
+                <button type="button" aria-pressed={comparingVariants} onClick={() => setAnalysisMode("variants")}><I d="M4 20h16M6 16V9h4v7zm8 0V4h4v12z" size={16} />Compare variants</button>
+              </div>}
+              <div className="workbook-tools">
+                {periodPicker}
+                {!comparingVariants && splitOn && <GeistSelect value={variantFilter} onChange={setVariantFilter} ariaLabel="Analysis variant"
+                  options={["all", "A", "B", ...(metrics.some(m => m.variants?.C && Object.values(m.variants.C).some(v => Number(v) > 0)) ? ["C"] : []), "undetected"].map(v => ({ value: v, label: v === "all" ? "All variants" : v === "undetected" ? "Undetected" : `Variant ${v}` }))} />}
+                {!comparingVariants && <button className="workbook-metrics-edit" type="button" onClick={() => setSummaryEditorOpen(true)} aria-label="Configure metrics" title="Configure metrics"><I size={16} d="M3 7h7m4 0h7M3 17h11m4 0h3M10 4v6m4 4v6" /><span>Configure metrics</span></button>}
+              </div>
+            </div>}
+            <div hidden={reportTab !== "analysis" || comparingVariants}>
+              <PerformanceSummary
+                key={activeFunnel} metrics={showingTrends ? summaryCards.filter(c => !cardHiddenInVariant(c)).map(buildSummaryMetric) : []}
+                rows={effectiveRows} events={FUNNEL_META[activeFunnel]?.events ?? FUNNEL_EVENTS}
+                period={reportPeriod} selection={selectedDates.size > 0} formatValue={formatSummaryVal}
+                onEdit={() => setSummaryEditorOpen(true)}
+                onOpenDay={date => { setRecordToOpen(viewMetrics.find(row => row.date === date)); setReportTab("records"); window.scrollTo(0, 0); }}
+              />
             </div>
 
-            <div className="toolbar-row overview-toolbar" style={S.toolbar}>
-              <div className="toolbar-controls" style={{ display: "flex", gap: "10px", alignItems: "center", justifyContent: "center", flexWrap: "wrap", width: "100%" }}>
-                <div className="list-board-toggle" style={S.listBoardToggle}>
-                  <button type="button" aria-pressed={viewMode === "list"} style={viewMode === "list" ? S.listToggleActive : S.listToggleInactive} onClick={() => setViewMode("list")}><I d="M4 6h16M4 12h16M4 18h16" size={14} /> List</button>
-                  <button type="button" aria-pressed={viewMode === "board"} style={viewMode === "board" ? S.listToggleActive : S.listToggleInactive} onClick={() => setViewMode("board")}><I d="M4 4h4v16H4zM10 4h4v16h-4zM16 4h4v16h-4z" size={14} /> Board</button>
-                </div>
-                {splitOn && (
-                  <div className="variant-toggle" style={S.listBoardToggle} title="Split test variant filter">
-                    {["all", "A", "B", "undetected"].map(v => (
-                      <button
-                        type="button"
-                        key={v}
-                        aria-pressed={variantFilter === v}
-                        style={variantFilter === v ? S.listToggleActive : S.listToggleInactive}
-                        onClick={() => setVariantFilter(v)}
-                      >
-                        {v === "all" ? "All" : v === "undetected" ? "Undetected" : v}
-                      </button>
-                    ))}
-                  </div>
-                )}
-                <div className="overview-utility-actions">
-                  {isAdmin && splitOn && (
-                    <SplitTestSettings start={abTestStart} onStartNow={startAbTestNow} onClear={clearAbTest} onRegPages={() => setRegMapOpen(true)} />
-                  )}
-                  <button type="button" className="column-editor-trigger" style={S.btnLight} aria-label="Edit columns" title="Edit columns" onClick={() => setColEditorOpen(true)}>
-                    <I d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-3 7h3m-3 4h3m-6-4h.01M9 16h.01" size={14} stroke="var(--ds-gray-700)" />
-                    <span className="toolbar-action-label">Edit Columns</span>
-                  </button>
-                  <div
-                    className="lens-menu-root"
-                    ref={lensMenuRef}
-                    onBlur={e => { if (e.relatedTarget && !lensMenuRef.current?.contains(e.relatedTarget)) setLensMenuOpen(false); }}
-                    onKeyDown={event => {
-                      if (event.key !== "Escape" || !lensMenuOpen) return;
-                      event.preventDefault();
-                      event.stopPropagation();
-                      lensMenuRef.current?.querySelector(".lens-menu-trigger")?.focus();
-                      setLensMenuOpen(false);
-                    }}
-                  >
-                  <button
-                    type="button"
-                    className="lens-menu-trigger"
-                    style={S.btnLight}
-                    aria-haspopup="dialog"
-                    aria-expanded={lensMenuOpen}
-                    aria-controls="lens-menu-popover"
-                    aria-label={`Metric lens: ${activeLens.name}`}
-                    title={`Metric lens: ${activeLens.name}`}
-                    onClick={() => {
-                      const nextOpen = !lensMenuOpen;
-                      setLensMenuOpen(nextOpen);
-                      if (nextOpen) requestAnimationFrame(() => lensMenuRef.current?.querySelector(".lens-menu-popover button")?.focus());
-                    }}
-                  >
-                    <I d="M15 12a3 3 0 11-6 0 3 3 0 016 0zM2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z" size={14} stroke="var(--ds-gray-700)" />
-                    <span className="toolbar-action-label">{activeLens.name}</span>
-                    <span className="toolbar-action-caret" aria-hidden="true">▾</span>
-                  </button>
-                  {lensMenuOpen && (
-                    <div id="lens-menu-popover" className="lens-menu-popover" role="dialog" aria-label="Metric lenses">
-                      <div style={{ padding: "6px 14px", fontSize: 10, fontWeight: 700, color: "var(--ds-gray-600)", textTransform: "uppercase", letterSpacing: "0.05em" }}>Lenses</div>
-                      {lenses.map(lens => (
-                        <div key={lens.id} style={{ display: "flex", alignItems: "center", gap: 6, padding: "5px 8px", fontSize: 13, color: "var(--ds-gray-800)", fontWeight: activeLensId === lens.id ? 600 : 500, background: activeLensId === lens.id ? "var(--ds-gray-100)" : "transparent" }}>
-                          <button type="button" style={{ flex: 1, minHeight: 28, padding: "0 6px", border: 0, background: "transparent", color: "inherit", fontWeight: "inherit", textAlign: "left" }} onClick={() => { setActiveLensId(lens.id); lensMenuRef.current?.querySelector(".lens-menu-trigger")?.focus(); setLensMenuOpen(false); }}>{lens.name}</button>
-                          {isAdmin && (
-                            <div style={{ display: "flex", alignItems: "center", gap: 2 }}>
-                              {lens.id !== "default-all" && <button type="button" aria-label={`Set ${lens.name} as default`} title="Set as default" style={{ ...S.btnGhost, minHeight: 28, padding: 5 }} onClick={() => { setDefaultLens(lens.id); setActiveLensId(lens.id); }}><I d="M12 2l3.1 6.3L22 9.3l-5 4.9 1.2 6.8-6.2-3.2L5.8 21 7 14.2 2 9.3l6.9-1L12 2z" size={13} /></button>}
-                              <button type="button" aria-label={`Edit ${lens.name}`} title="Edit lens" style={{ ...S.btnGhost, minHeight: 28, padding: 5 }} onClick={() => { lensMenuRef.current?.querySelector(".lens-menu-trigger")?.focus(); setLensEditing({ id: lens.id, name: lens.name, metrics: [...(lens.metrics || [])] }); setLensMenuOpen(false); }}><I d="M11 4H4a2 2 0 00-2 2v14a2 2 0 002 2h14a2 2 0 002-2v-7M18.5 2.5a2.1 2.1 0 013 3L12 15l-4 1 1-4 9.5-9.5z" size={13} /></button>
-                              {lens.id !== "default-all" && <button type="button" aria-label={`Delete ${lens.name}`} title="Delete lens" style={{ ...S.btnGhost, minHeight: 28, padding: 5, color: "var(--ds-red-600)" }} onClick={() => { deleteLens(lens.id); }}><I d="M19 7l-1 14H6L5 7m5 4v6m4-6v6M9 7V4h6v3M4 7h16" size={13} /></button>}
-                            </div>
-                          )}
-                        </div>
-                      ))}
-                      {isAdmin && (
-                        <>
-                          <div style={{ height: 1, background: "var(--ds-border)", margin: "4px 0" }} />
-                          <button type="button" style={{ width: "100%", minHeight: 34, padding: "7px 14px", border: 0, background: "transparent", textAlign: "left", fontSize: 13, color: "var(--ds-blue-700)", fontWeight: 600 }} onClick={() => { lensMenuRef.current?.querySelector(".lens-menu-trigger")?.focus(); setLensEditing({ name: "", metrics: MK.filter(k => COL_LABELS[k]) }); setLensMenuOpen(false); }}>+ Create lens</button>
-                        </>
-                      )}
-                    </div>
-                  )}
-                  </div>
-                </div>
-                {!isMobile && <div className="search-wrap overview-search" style={S.searchWrap}><I d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" size={15} stroke="var(--ds-gray-600)" /><input aria-label="Search records" style={S.searchInput} placeholder="Search records…" value={search} onChange={e => setSearch(e.target.value)} /></div>}
-              </div>
-            </div>
-
-            {effectiveViewMode === "list" ? (
-              <div className="table-wrap overview-table-wrap" style={S.tableWrap}>
-                <table style={S.table}>
-                  <thead><tr>
-                    <th className="sticky-col sticky-col-1" style={S.th}>Day</th><th className="sticky-col sticky-col-2" style={S.th}>Date</th>
-                    {orderedCols.filter(c => (c.type === "base" ? isColVisible(c.key) : true) && !isHiddenInVariant(c)).map(c => (
-                      <th key={c.key} style={{ ...S.th, ...(c.type === "custom" ? { color: "var(--ds-green-600)" } : {}), ...(c.key === "total_purchases" ? S.thHighlight : {}) }}>{c.label}</th>
-                    ))}
-                    <th style={{ ...S.th, width: 72 }}>Actions</th>
-                  </tr></thead>
-                  <tbody>
-                    {tableRows.length === 0 ? (
-                      <tr><td colSpan={2 + MK.filter(k => isColVisible(k)).length + customs.length + 1} style={S.emptyTd}>No entries found for this period.</td></tr>
-                    ) : tableRows.map((row) => {
-                      const isToday = row.date === getLADate();
-                      const isSelected = selectedDates.has(row.date);
-                      const ctx = evalAllCustoms(customs, row);
-                      return (
-                        <tr
-                          key={row.date}
-                          className={`trow${isSelected ? " selected" : ""}`}
-                          tabIndex={0}
-                          aria-selected={isSelected}
-                          style={{
-                            cursor: "pointer",
-                            userSelect: isSelected ? "none" : undefined,
-                            ...(!isSelected && isToday ? { background: "#F8FDF9" } : {}),
-                          }}
-                          onClick={(e) => toggleRowSelection(row.date, e.shiftKey)}
-                          onKeyDown={(e) => { if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); toggleRowSelection(row.date, e.shiftKey); } }}
-                        >
-                          <td className="sticky-col sticky-col-1" style={S.td}><span style={S.dayPill}>{getLADayShort(row.date)}</span></td>
-                          <td className="sticky-col sticky-col-2" style={{ ...S.td, whiteSpace: "nowrap", minWidth: 90 }}><span style={{ color: "var(--ds-gray-900)", fontWeight: 500, fontSize: 14 }}>{fmtDateNice(row.date)}</span></td>
-                          {orderedCols.filter(c => (c.type === "base" ? isColVisible(c.key) : true) && !isHiddenInVariant(c)).map(c => {
-                            if (c.type === "custom") {
-                              return <td key={c.key} style={{ ...S.tdNum, color: "var(--ds-green-600)", fontWeight: 600 }}>{fmtVal(ctx[c.cm.name], c.cm.format)}</td>;
-                            }
-                            if (c.key === "total_purchases") return <td key={c.key} style={S.tdNum}><span style={S.purchBadge}>{(Number(row.total_purchases) || 0).toLocaleString()}</span></td>;
-                            if (c.key === "fb_spend") return <td key={c.key} style={S.tdMoney}>{"$" + (Number(row.fb_spend) || 0).toLocaleString("en-US", { minimumFractionDigits: 2 })}</td>;
-                            return <td key={c.key} style={S.tdNum}>{c.key === "reg_page_visits" && row[c.key] == null ? "\u2014" : (Number(row[c.key]) || 0).toLocaleString()}</td>;
-                          })}
-                          <td style={S.td} onClick={(e) => e.stopPropagation()}>
-                            <div style={{ display: "flex", gap: 2, justifyContent: "center" }}>
-                              <button aria-label={`Recalculate Facebook spend for ${fmtDateNice(row.date)}`} className="rowBtn" style={{ ...S.rowAct, color: "var(--ds-blue-600)" }} title="Recalculate Facebook spend" onClick={() => recalcSpend(row.date)}><I d="M23 4v6h-6M20.49 15a9 9 0 11-2.12-9.36L23 10" size={14} /></button>
-                              {isAdmin && <button aria-label={`Finalize ${fmtDateNice(row.date)}`} className="rowBtn" style={{ ...S.rowAct, color: "var(--ds-green-600)" }} title="Finalize this day" onClick={() => finalizeDay(row.date)}><I d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" size={14} /></button>}
-                              {isAdmin && <button aria-label={`Edit ${fmtDateNice(row.date)}`} className="rowBtn" style={S.rowAct} onClick={() => { setEditRow(row); setView("entry"); }}><I d="M11 4H4a2 2 0 00-2 2v14a2 2 0 002 2h14a2 2 0 002-2v-7M18.5 2.5a2.121 2.121 0 013 3L12 15l-4 1 1-4 9.5-9.5z" size={14} /></button>}
-                              {isAdmin && <button aria-label={`Delete ${fmtDateNice(row.date)}`} className="rowBtn" style={{ ...S.rowAct, color: "var(--ds-red-600)" }} onClick={() => setDelConfirm(row.date)}><I d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" size={14} /></button>}
-                            </div>
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
-            ) : (
-              <div className="boardGrid" style={S.boardGrid}>
-                {tableRows.length === 0 ? (
-                  <div style={{ ...S.emptyTd, gridColumn: "1 / -1", border: "1px dashed var(--ds-border)", borderRadius: 12 }}>No entries found for this period.</div>
-                ) : tableRows.map((row) => {
-                  const boardCtx = evalAllCustoms(customs, row);
-                  const isSelected = selectedDates.has(row.date);
-                  const cardStyle = {
-                    ...S.boardCard,
-                    cursor: "pointer",
-                    ...(isSelected ? { background: "var(--ds-blue-100)", borderColor: "var(--ds-border-hover)", boxShadow: "none" } : {}),
-                  };
-                  return (
-                    <article key={row.date} aria-label={`Metrics for ${fmtDateNice(row.date)}`} style={cardStyle} onClick={(e) => toggleRowSelection(row.date, e.shiftKey)}>
-                      <div style={S.boardCardHeader}>
-                        <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                          <span style={S.dayPill}>{getLADayShort(row.date)}</span>
-                          <div style={{ fontWeight: 600, color: "var(--ds-gray-900)", fontSize: 14 }}>{fmtDateNice(row.date)}</div>
-                        </div>
+            {splitOn && <VariantComparison key={activeFunnel} data={comparisonData} />}
+            {reportTab === "records" && (
+            <section className="daily-section" aria-labelledby="daily-section-title">
+              <h2 id="daily-section-title" className="sr-only">Daily records</h2>
+              <RecordToolbar compact={compactRecordTools} variant={variantFilter} lens={activeLens}
+                layout={<RecordLayout compact={compactRecordTools} mode={viewMode} onChange={setViewMode} />}
+                datePicker={<RecordDatePicker range={recordDateRange} onChange={changeRecordDateRange} today={getLADate()}
+                  firstDate={viewMetrics.at(-1)?.date} lastDate={viewMetrics[0]?.date} />}>
+                  {splitOn && (
+                    <div className="daily-variants">
+                      <span className="daily-filter-label">Variant</span>
+                      <div className="variant-toggle" role="group" aria-label="Split test variant filter" title="Split test variant filter">
+                      {["all", "A", "B", ...(metrics.some(m => m.variants?.C && (m.variants.C.registrations > 0 || m.variants.C.reg_page_visits > 0)) ? ["C"] : []), "undetected"].map(v => (
                         <button
                           type="button"
-                          aria-pressed={isSelected}
-                          aria-label={`${isSelected ? "Deselect" : "Select"} ${fmtDateNice(row.date)}`}
-                          style={{ ...S.rowAct, width: 28, height: 28, padding: 0, justifyContent: "center", color: isSelected ? "#fff" : "var(--ds-gray-600)", background: isSelected ? "var(--ds-blue-600)" : "var(--ds-background-100)", borderColor: isSelected ? "var(--ds-blue-600)" : "var(--ds-border)" }}
-                          onClick={(e) => { e.stopPropagation(); toggleRowSelection(row.date, e.shiftKey); }}
+                          key={v}
+                          aria-pressed={variantFilter === v}
+                          onClick={() => setVariantFilter(v)}
                         >
-                          <I d={isSelected ? "M5 12l4 4L19 6" : "M12 5v14M5 12h14"} size={14} />
+                          {v === "all" ? "All" : v === "undetected" ? "Undetected" : v}
                         </button>
+                      ))}
                       </div>
-                      <div style={S.boardCardBody}>
-                        {orderedCols.filter(c => (c.type === "base" ? isColVisible(c.key) : true) && !isHiddenInVariant(c)).map(c => {
-                          if (c.type === "custom") {
-                            return <div key={c.key} style={S.bcItem}><span style={S.bcLabel}>{c.label}</span><span style={{ ...S.bcVal, color: "var(--ds-green-600)" }}>{fmtVal(boardCtx[c.cm.name], c.cm.format)}</span></div>;
-                          }
-                          if (c.key === "fb_spend") return <div key={c.key} style={S.bcItem}><span style={S.bcLabel}>{c.label}</span><span style={S.bcVal}>{"$" + (Number(row.fb_spend) || 0).toLocaleString("en-US", { minimumFractionDigits: 2 })}</span></div>;
-                          if (c.key === "total_purchases") return <div key={c.key} style={S.bcItem}><span style={S.bcLabel}>{c.label}</span><span style={S.purchBadge}>{(Number(row.total_purchases) || 0).toLocaleString()}</span></div>;
-                          return <div key={c.key} style={S.bcItem}><span style={S.bcLabel}>{c.label}</span><span style={S.bcVal}>{c.key === "reg_page_visits" && row[c.key] == null ? "\u2014" : (Number(row[c.key]) || 0).toLocaleString()}</span></div>;
-                        })}
+                    </div>
+                  )}
+                  <div className="records-tools">
+                    {isAdmin && splitOn && (
+                      <SplitTestSettings start={abTestStart} onStartNow={startAbTestNow} onClear={clearAbTest} onRegPages={() => setRegMapOpen(true)} />
+                    )}
+                    <button type="button" className="column-editor-trigger" style={S.btnLight} aria-label="Edit columns" title="Edit columns" onClick={() => setColEditorOpen(true)}>
+                      <I d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-3 7h3m-3 4h3m-6-4h.01M9 16h.01" size={14} stroke="var(--ds-gray-700)" />
+                      <span className="toolbar-action-label">Columns</span>
+                    </button>
+                    <div
+                      className="lens-menu-root"
+                      ref={lensMenuRef}
+                      onBlur={e => { if (e.relatedTarget && !lensMenuRef.current?.contains(e.relatedTarget)) setLensMenuOpen(false); }}
+                      onKeyDown={event => {
+                        if (event.key !== "Escape" || !lensMenuOpen) return;
+                        event.preventDefault();
+                        event.stopPropagation();
+                        lensMenuRef.current?.querySelector(".lens-menu-trigger")?.focus();
+                        setLensMenuOpen(false);
+                      }}
+                    >
+                    <button
+                      type="button"
+                      className="lens-menu-trigger"
+                      style={S.btnLight}
+                      aria-haspopup="dialog"
+                      aria-expanded={lensMenuOpen}
+                      aria-controls="lens-menu-popover"
+                      aria-label={`Metric lens: ${activeLens.name}`}
+                      title={`Metric lens: ${activeLens.name}`}
+                      onClick={() => {
+                        const nextOpen = !lensMenuOpen;
+                        setLensMenuOpen(nextOpen);
+                        if (nextOpen) requestAnimationFrame(() => lensMenuRef.current?.querySelector(".lens-menu-popover button")?.focus());
+                      }}
+                    >
+                      <I d="M15 12a3 3 0 11-6 0 3 3 0 016 0zM2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z" size={14} stroke="var(--ds-gray-700)" />
+                      <span className="toolbar-action-label">{activeLens.name}</span>
+                      <I d="M7 10l5 5 5-5" size={12} />
+                    </button>
+                    {lensMenuOpen && (
+                      <div id="lens-menu-popover" className="lens-menu-popover" role="dialog" aria-label="Metric lenses">
+                        <div style={{ padding: "6px 14px", fontSize: 10, fontWeight: 700, color: "var(--ds-gray-600)", textTransform: "uppercase", letterSpacing: "0.05em" }}>Lenses</div>
+                        {lenses.map(lens => (
+                          <div key={lens.id} style={{ display: "flex", alignItems: "center", gap: 6, padding: "5px 8px", fontSize: 13, color: "var(--ds-gray-800)", fontWeight: activeLensId === lens.id ? 600 : 500, background: activeLensId === lens.id ? "var(--ds-gray-100)" : "transparent" }}>
+                            <button type="button" style={{ flex: 1, minHeight: 28, padding: "0 6px", border: 0, background: "transparent", color: "inherit", fontWeight: "inherit", textAlign: "left" }} onClick={() => { setActiveLensId(lens.id); lensMenuRef.current?.querySelector(".lens-menu-trigger")?.focus(); setLensMenuOpen(false); }}>{lens.name}</button>
+                            {isAdmin && (
+                              <div style={{ display: "flex", alignItems: "center", gap: 2 }}>
+                                {lens.id !== "default-all" && <button type="button" aria-label={`Set ${lens.name} as default`} title="Set as default" style={{ ...S.btnGhost, minHeight: 28, padding: 5 }} onClick={() => { setDefaultLens(lens.id); setActiveLensId(lens.id); }}><I d="M12 2l3.1 6.3L22 9.3l-5 4.9 1.2 6.8-6.2-3.2L5.8 21 7 14.2 2 9.3l6.9-1L12 2z" size={13} /></button>}
+                                <button type="button" aria-label={`Edit ${lens.name}`} title="Edit lens" style={{ ...S.btnGhost, minHeight: 28, padding: 5 }} onClick={() => { lensMenuRef.current?.querySelector(".lens-menu-trigger")?.focus(); setLensEditing({ id: lens.id, name: lens.name, metrics: [...(lens.metrics || [])] }); setLensMenuOpen(false); }}><I d="M11 4H4a2 2 0 00-2 2v14a2 2 0 002 2h14a2 2 0 002-2v-7M18.5 2.5a2.1 2.1 0 013 3L12 15l-4 1 1-4 9.5-9.5z" size={13} /></button>
+                                {lens.id !== "default-all" && <button type="button" aria-label={`Delete ${lens.name}`} title="Delete lens" style={{ ...S.btnGhost, minHeight: 28, padding: 5, color: "var(--ds-red-600)" }} onClick={() => { deleteLens(lens.id); }}><I d="M19 7l-1 14H6L5 7m5 4v6m4-6v6M9 7V4h6v3M4 7h16" size={13} /></button>}
+                              </div>
+                            )}
+                          </div>
+                        ))}
+                        {isAdmin && (
+                          <>
+                            <div style={{ height: 1, background: "var(--ds-border)", margin: "4px 0" }} />
+                            <button type="button" style={{ width: "100%", minHeight: 34, padding: "7px 14px", border: 0, background: "transparent", textAlign: "left", fontSize: 13, color: "var(--ds-blue-700)", fontWeight: 600 }} onClick={() => { lensMenuRef.current?.querySelector(".lens-menu-trigger")?.focus(); setLensEditing({ name: "", metrics: MK.filter(k => COL_LABELS[k]) }); setLensMenuOpen(false); }}>+ Create lens</button>
+                          </>
+                        )}
                       </div>
-                      <div style={S.boardCardActions} onClick={(e) => e.stopPropagation()}>
-                        <button aria-label={`Recalculate Facebook spend for ${fmtDateNice(row.date)}`} style={{ ...S.rowAct, color: "var(--ds-blue-600)" }} title="Recalculate Facebook spend" onClick={() => recalcSpend(row.date)}><I d="M23 4v6h-6M20.49 15a9 9 0 11-2.12-9.36L23 10" size={14} /></button>
-                        {isAdmin && <button aria-label={`Finalize ${fmtDateNice(row.date)}`} style={{ ...S.rowAct, color: "var(--ds-green-600)" }} title="Finalize this day" onClick={() => finalizeDay(row.date)}><I d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" size={14} /></button>}
-                        {isAdmin && <button aria-label={`Edit ${fmtDateNice(row.date)}`} style={S.rowAct} title="Edit row" onClick={() => { setEditRow(row); setView("entry"); }}><I d="M11 4H4a2 2 0 00-2 2v14a2 2 0 002 2h14a2 2 0 002-2v-7M18.5 2.5a2.121 2.121 0 013 3L12 15l-4 1 1-4 9.5-9.5z" size={14} /></button>}
-                        {isAdmin && <button aria-label={`Delete ${fmtDateNice(row.date)}`} style={{ ...S.rowAct, color: "var(--ds-red-600)" }} title="Delete row" onClick={() => setDelConfirm(row.date)}><I d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" size={14} /></button>}
-                      </div>
-                    </article>
-                  );
-                })}
-              </div>
+                    )}
+                    </div>
+                  </div>
+              </RecordToolbar>
+
+            {lensesLoaded && !visibleMetricColumns.length && tableRows.length > 0 && (
+              <p className="daily-no-columns">No metrics are visible for this lens and variant.</p>
+            )}
+            <DailyRecords key={activeFunnel} initialRecord={recordToOpen} rows={tableRows} columns={visibleMetricColumns} compactColumns={compactColumns}
+              viewMode={viewMode} isMobile={isMobile} dateRange={recordDateRange} onClearRange={() => changeRecordDateRange(null)}
+              variant={variantFilter} spendStart={spendStart} getValues={recordValues} selectedDates={selectedDates}
+              onSelect={toggleRowSelection} onClearSelection={clearSelection} onAnalyzeSelection={() => {
+                setReportTab("analysis");
+                analysisTabRef.current?.focus({ preventScroll: true });
+                window.scrollTo(0, 0);
+              }}
+              isAdmin={isAdmin} onEdit={row => { setEditRow(row); setView("entry"); }} onDelete={setDelConfirm}
+              onFinalize={finalizeDay} onRecalculate={recalcSpend} />
+            </section>
             )}
           </div>
         )}
-        {view === "entry" && <EntryForm initial={editRow} onSubmit={submitEntry} onCancel={() => { setView("dash"); setEditRow(null); }} isMobile={isMobile} />}
-        {view === "custom" && <CMForm initial={editCM} onSubmit={saveCM} onCancel={() => { setView("custom-list"); setEditCM(null); }} metrics={metrics} customs={customs} />}
-        {view === "custom-list" && (
+        {view === "entry" && isAdmin && <EntryForm initial={editRow} onSubmit={submitEntry} onCancel={() => { setView("dash"); setEditRow(null); }} isMobile={isMobile} />}
+        {view === "custom" && isAdmin && <CMForm initial={editCM} onSubmit={saveCM} onCancel={() => { setView("custom-list"); setEditCM(null); }} metrics={metrics} customs={customs} />}
+        {view === "custom-list" && isAdmin && (
           <div className="fi" style={S.fc}>
             <div style={{ ...S.fh, marginBottom: 16 }}><h2 style={S.ft}>Metric settings</h2></div>
             <div style={{ display: "flex", justifyContent: "space-between", marginBottom: "20px" }}>
@@ -2170,69 +2140,71 @@ export default function App() {
           </div>
         )}
         {view === "events" && (
-          <div className="fi">
-            <div className="events-header" style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 24 }}>
+          <div className="fi report-view">
+            <div className="report-heading">
               <div><h1 style={S.pageTitle}>Activity</h1><div style={S.pageSub}>A live timeline of registrations, engagement, and purchases.</div></div>
-              <div style={{ ...S.searchWrap, width: "auto", padding: "6px 12px" }}>
-                <select aria-label="Filter activity by event type" style={S.searchInput} value={evFilter} onChange={async e => { setEvFilter(e.target.value); try { const r = await api.getEvents(100, e.target.value); setEvents(r.data || []); } catch { } }}>
+              <div className="report-activity-filter">
+                <select aria-label="Filter activity by event type" className="report-select" value={activityFilter} onChange={e => setEvFilter(e.target.value)}>
                   <option value="">All Events</option>
-                  <option value="registrations">Registrations</option>
-                  <option value="replays">Replays</option>
-                  <option value="viewedcta">Viewed CTA</option>
-                  <option value="clickedcta">Clicked CTA</option>
-                  <option value="purchases">Purchases</option>
+                  {[...eventTypes].map(([value, label]) => <option key={value} value={value}>{label}</option>)}
                 </select>
               </div>
             </div>
-            <div style={S.fcard}>
-              {events.length === 0 ? (
-                <div style={{ textAlign: "center", padding: "48px 0", color: "var(--ds-gray-600)" }}>No events recorded yet. Events will appear when your webhooks send data.</div>
+            <div className="report-panel">
+              {!currentActivity ? (
+                <p className="report-status" role="status">Loading activity…</p>
+              ) : currentActivity.error ? (
+                <p className="report-status" role="alert">{currentActivity.error}</p>
+              ) : events.length === 0 ? (
+                <p className="report-status">{activityFilter ? "No events match this filter." : "No events recorded yet. Events will appear when your webhooks send data."}</p>
               ) : (
-                <div style={{ display: "flex", flexDirection: "column" }}>
+                <ol className="report-activity-list" aria-label="Recent activity">
                   {events.map((ev, i) => {
                     const typeColors = { registrations: "#1D4ED8", replays: "#6D28D9", viewedcta: "#A35200", clickedcta: "#0A7F43", purchases: "#B42318", fb_spend: "#4338CA" };
                     const tc = typeColors[ev.event_type] || "var(--ds-gray-700)";
                     const ago = ((Date.now() - new Date(ev.event_time).getTime()) / 1000);
                     const agoStr = ago < 60 ? "just now" : ago < 3600 ? `${Math.floor(ago / 60)}m ago` : ago < 86400 ? `${Math.floor(ago / 3600)}h ago` : `${Math.floor(ago / 86400)}d ago`;
                     return (
-                      <div key={ev.id || i} style={{ display: "flex", alignItems: "flex-start", gap: 16, padding: "16px 0", borderBottom: i < events.length - 1 ? "1px solid var(--ds-gray-100)" : "none" }}>
-                        <div style={{ width: 8, height: 8, borderRadius: "50%", background: tc, marginTop: 6, flexShrink: 0 }} />
-                        <div style={{ flex: 1, minWidth: 0 }}>
-                          <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 4 }}>
-                            <span style={{ fontSize: 10, fontWeight: 600, textTransform: "uppercase", letterSpacing: "0.05em", color: tc, background: `color-mix(in srgb, ${tc} 8%, transparent)`, padding: "2px 8px", borderRadius: 4 }}>{ev.event_type.replace("cta", " CTA")}</span>
-                            <span style={{ fontSize: 12, color: "var(--ds-gray-600)" }}>{agoStr}</span>
+                      <li key={ev.id || i} className="report-event" style={{ "--event-color": tc }}>
+                        <span className="report-event-dot" aria-hidden="true" />
+                        <div className="report-event-body">
+                          <div className="report-event-heading">
+                            <span className="report-event-type">{eventTypes.get(ev.event_type) || COL_LABELS[ev.event_type] || ev.event_type.replaceAll("_", " ")}</span>
+                            <span>{agoStr}</span>
                           </div>
-                          <div style={{ display: "flex", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
-                            {ev.name && <span style={{ fontSize: 14, fontWeight: 600, color: "var(--ds-gray-900)" }}>{ev.name}</span>}
-                            {ev.email && <span style={{ fontSize: 13, color: "var(--ds-gray-700)" }}>{ev.email}</span>}
-                            {ev.phone && <span style={{ fontSize: 13, color: "var(--ds-gray-700)" }}>{ev.phone}</span>}
-                            {!ev.name && !ev.email && !ev.phone && <span style={{ fontSize: 13, color: "var(--ds-gray-600)", fontStyle: "italic" }}>No contact info</span>}
+                          <div className="report-event-person">
+                            {ev.name && <strong>{ev.name}</strong>}
+                            {ev.email && <span>{ev.email}</span>}
+                            {ev.phone && <span>{ev.phone}</span>}
+                            {!ev.name && !ev.email && !ev.phone && <span>No contact info</span>}
                           </div>
                           {ev.metadata && Object.keys(ev.metadata).length > 0 && (
-                            <div style={{ fontSize: 12, color: "var(--ds-gray-600)", marginTop: 4, fontFamily: mono }}>{Object.entries(ev.metadata).map(([k, v]) => `${k}: ${v}`).join(" · ")}</div>
+                            <div className="report-event-metadata">
+                              {Object.entries(ev.metadata).map(([k, v]) => <span key={k}>{k}: {typeof v === "object" ? JSON.stringify(v) : String(v)}</span>)}
+                            </div>
                           )}
                         </div>
-                        <div style={{ fontSize: 11, color: "var(--ds-gray-600)", whiteSpace: "nowrap", flexShrink: 0 }}>{new Date(ev.event_time).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}</div>
-                      </div>
+                        <time className="report-event-time" dateTime={ev.event_time}>{new Date(ev.event_time).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}</time>
+                      </li>
                     );
                   })}
-                </div>
+                </ol>
               )}
             </div>
           </div>
         )}
         {view === "crm" && (
-          <div className="fi">
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 24, gap: 16, flexWrap: "wrap" }}>
-              <div><h1 style={S.pageTitle}>People</h1><div style={S.pageSub}>{crmTotal.toLocaleString()} people across your funnel. Select a person to view their full journey.</div></div>
-              <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+          <div className="fi report-view">
+            <div className="report-heading">
+              <div><h1 style={S.pageTitle}>People</h1><div style={S.pageSub}>{crmTotal == null ? "People across your funnel." : `${crmTotal.toLocaleString()} ${crmTotal === 1 ? "person" : "people"} ${crmSearch || crmStage || crmSalesPage ? "matching your filters" : "across your funnel"}.`}</div></div>
+              <div className="report-people-tools">
                 {/* Sales-page filter — only when pages are configured */}
                 {salesPages && Object.keys(salesPages.map || {}).length > 0 && (
                   <select
                     aria-label="Filter people by sales page"
                     value={crmSalesPage}
                     onChange={e => setCrmSalesPage(e.target.value)}
-                    style={{ ...S.btnLight, padding: "8px 12px", borderRadius: 8, cursor: "pointer", fontFamily: fn }}
+                    className="report-select"
                     title="Filter to people who hit a sales page"
                   >
                     <option value="">All sales pages</option>
@@ -2242,15 +2214,15 @@ export default function App() {
                   </select>
                 )}
                 {isAdmin && <button style={{ ...S.btnLight, padding: "8px 12px", borderRadius: 8 }} onClick={() => setSalesEditorOpen(true)} title="Configure sales pages"><I d="M12 15.5a3.5 3.5 0 100-7 3.5 3.5 0 000 7zm0-12v2m0 13v2m8.5-8.5h-2m-13 0h-2m14.5-6l-1.4 1.4M7.4 16.6L6 18m12 0l-1.4-1.4M7.4 7.4L6 6" size={14} /> Sales pages</button>}
-                <div style={{ ...S.searchWrap, width: "auto", minWidth: 240, padding: "6px 12px" }}>
+                <div className="report-search">
                   <I d="M21 21l-4.35-4.35M11 19a8 8 0 100-16 8 8 0 000 16z" size={14} stroke="var(--ds-gray-700)" />
-                  <input aria-label="Search people" style={S.searchInput} placeholder="Search name, email, phone…" value={crmSearch} onChange={e => setCrmSearch(e.target.value)} />
+                  <input type="search" aria-label="Search people" placeholder="Search name, email, phone…" value={crmSearch} onChange={e => setCrmSearch(e.target.value)} />
                 </div>
               </div>
             </div>
 
             {/* Funnel strip — click a stage to filter */}
-            <div style={{ ...S.strip, gridTemplateColumns: "repeat(auto-fit, minmax(120px, 1fr))" }}>
+            <div className="report-stages" role="group" aria-label="Filter people by funnel stage">
               {[
                 { key: "", label: "People", val: crmStats?.total },
                 { key: "registration", label: "Registered", val: crmStats?.registrations, stage: "registration" },
@@ -2261,21 +2233,43 @@ export default function App() {
                 { key: "purchase", label: "Purchased", val: crmStats?.purchases, stage: "purchase" },
               ].map(card => {
                 const active = crmStage === card.key;
-                const color = card.stage ? (CRM_STAGE_META[card.stage] || {}).color : "var(--ds-gray-900)";
                 return (
-                  <button type="button" aria-pressed={active} key={card.label} onClick={() => setCrmStage(active ? "" : card.key)} style={{ ...S.stripCell, cursor: "pointer", padding: "16px 18px", border: 0, textAlign: "left", boxShadow: active ? `inset 0 -3px 0 ${color}` : "none", background: active ? "var(--ds-blue-100)" : "var(--ds-background-100)" }}>
-                    <span style={{ ...S.stripLabel, color }}>{card.label}</span>
-                    <span style={{ ...S.stripVal, fontSize: 22 }}>{card.val != null ? card.val.toLocaleString() : "—"}</span>
+                  <button type="button" aria-pressed={active} key={card.label} onClick={() => setCrmStage(active ? "" : card.key)} className="report-stage">
+                    <span>{card.label}</span>
+                    <strong>{card.val != null ? card.val.toLocaleString() : "—"}</strong>
                   </button>
                 );
               })}
             </div>
 
-            <div style={S.fcard}>
+            <div className="report-panel">
               {crmLoading ? (
                 <div style={{ textAlign: "center", padding: "48px 0", color: "var(--ds-gray-600)" }}>Loading…</div>
+              ) : crmError ? (
+                <div className="report-status" role="alert">{crmError} <button type="button" style={S.btnLight} onClick={() => setCrmRevision(value => value + 1)}>Retry</button></div>
               ) : crmContacts.length === 0 ? (
                 <div style={{ textAlign: "center", padding: "48px 0", color: "var(--ds-gray-600)" }}>No contacts found.</div>
+              ) : isMobile ? (
+                <ul className="report-mobile-list" aria-label="People">
+                  {crmContacts.map((c, i) => (
+                    <li key={c.contact_id || c.email || i}>
+                      <button type="button" className="report-person-row" onClick={() => openCrmContact(c)}>
+                        <span className="report-person-identity">
+                          <strong>{c.name || c.email || c.phone || "Unknown person"}</strong>
+                          {c.name && (c.email || c.phone) && <span>{c.email || c.phone}</span>}
+                        </span>
+                        <I d="M9 5l7 7-7 7" size={16} />
+                        <span className="report-person-meta">
+                          <CrmStageBadge stage={c.stage} />
+                          {crmSourceLabel(c.attribution) && <span>{crmSourceLabel(c.attribution)}</span>}
+                          {c.last_activity && <span>Seen {crmRelTime(c.last_activity)}</span>}
+                          {c.is_shared_ip && <span>Shared IP</span>}
+                          {c.has_linked && <span>Linked identities</span>}
+                        </span>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
               ) : (
                 <div style={{ overflowX: "auto" }}>
                   <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13 }}>
@@ -2300,7 +2294,7 @@ export default function App() {
                 </div>
               )}
               {!crmLoading && crmTotal > CRM_PAGE && (
-                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", paddingTop: 16, marginTop: 4, borderTop: "1px solid var(--ds-gray-100)", fontSize: 13, color: "var(--ds-gray-700)" }}>
+                <div className="report-pagination">
                   <span>{(crmOffset + 1).toLocaleString()}–{Math.min(crmOffset + CRM_PAGE, crmTotal).toLocaleString()} of {crmTotal.toLocaleString()}</span>
                   <div style={{ display: "flex", gap: 8 }}>
                     <button style={{ ...S.btnLight, opacity: crmOffset === 0 ? 0.4 : 1, cursor: crmOffset === 0 ? "default" : "pointer" }} disabled={crmOffset === 0} onClick={() => setCrmOffset(Math.max(0, crmOffset - CRM_PAGE))}>← Prev</button>
@@ -2312,34 +2306,53 @@ export default function App() {
           </div>
         )}
         {view === "emailreport" && (
-          <div className="fi">
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 24, gap: 16, flexWrap: "wrap" }}>
+          <div className="fi report-view">
+            <div className="report-heading">
               <div><h1 style={S.pageTitle}>Email report</h1><div style={S.pageSub}>Click-to-purchase performance by source · {emailReport?.totals?.window_days ? `buyers within ${emailReport.totals.window_days} days of a click` : "buyers who purchased after clicking"}</div></div>
-              <button style={S.btnLight} onClick={loadEmailReport}><I d="M23 4v6h-6M20.5 15a9 9 0 11-2.1-9.4L23 10" size={14} /> Refresh</button>
+              <button style={S.btnLight} onClick={() => setEmailReportRevision(value => value + 1)}><I d="M23 4v6h-6M20.5 15a9 9 0 11-2.1-9.4L23 10" size={14} /> Refresh</button>
             </div>
 
-            <div style={{ ...S.strip, gridTemplateColumns: "repeat(auto-fit, minmax(140px, 1fr))" }}>
+            <div className="report-metrics" aria-label="Email performance totals">
               {[
                 { label: "Clicks", val: emailReport?.totals?.clicks },
                 { label: "People", val: emailReport?.totals?.people },
                 { label: "Buyers", val: emailReport?.totals?.buyers },
                 { label: "Conversion", val: emailReport?.totals?.conversion, pct: true },
               ].map(c => (
-                <div key={c.label} style={{ ...S.stripCell, padding: "16px 18px" }}>
-                  <span style={S.stripLabel}>{c.label}</span>
-                  <span style={{ ...S.stripVal, fontSize: 22 }}>{c.val != null ? (c.pct ? c.val + "%" : c.val.toLocaleString()) : "—"}</span>
+                <div key={c.label} className="report-metric">
+                  <span>{c.label}</span>
+                  <strong>{c.val != null ? (c.pct ? c.val + "%" : c.val.toLocaleString()) : "—"}</strong>
                 </div>
               ))}
             </div>
 
-            <div style={S.fcard}>
+            <div className="report-panel">
               {emailReportLoading ? (
                 <div style={{ textAlign: "center", padding: "48px 0", color: "var(--ds-gray-600)" }}>Loading…</div>
+              ) : emailReportError ? (
+                <p className="report-status" role="alert">{emailReportError}</p>
               ) : !emailReport?.sources?.length ? (
                 <div style={{ textAlign: "center", padding: "48px 0", color: "var(--ds-gray-600)" }}>
                   No email clicks tracked yet.
                   <div style={{ fontSize: 13, marginTop: 8 }}>They appear once your emails link with <code style={{ background: "var(--ds-gray-100)", padding: "1px 5px", borderRadius: 4 }}>?he=&#123;&#123;contact.email&#125;&#125;&amp;el=&lt;source&gt;&amp;htrafficsource=email</code></div>
                 </div>
+              ) : isMobile ? (
+                <ul className="report-mobile-list" aria-label="Email sources">
+                  {emailReport.sources.map((r, i) => (
+                    <li key={r.source || i}>
+                      <button type="button" className="report-source-row" onClick={() => openEmailDrill(r.source)}>
+                        <strong>{r.source || "Unspecified source"}</strong>
+                        <I d="M9 5l7 7-7 7" size={16} />
+                        <span className="report-source-metrics">
+                          {[
+                            ["Clicks", r.clicks.toLocaleString()], ["People", r.people.toLocaleString()],
+                            ["Buyers", r.buyers.toLocaleString()], ["Conversion", r.conversion + "%"],
+                          ].map(([label, value]) => <span key={label}><span>{label}</span><strong>{value}</strong></span>)}
+                        </span>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
               ) : (
                 <div style={{ overflowX: "auto" }}>
                   <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13 }}>
@@ -2367,11 +2380,10 @@ export default function App() {
         )}
         {view === "insights" && <InsightsChat key={`${session?.user?.id || "user"}:${activeFunnel}:insights`} flash={flash} isMobile={isMobile} activeFunnel={activeFunnel} userId={session?.user?.id} />}
         {view === "worker" && isAdmin && <InsightsChat key={`${session?.user?.id || "user"}:${activeFunnel}:worker`} flash={flash} isMobile={isMobile} activeFunnel={activeFunnel} userId={session?.user?.id} mode="worker" />}
-        {view === "query" && <QueryBuilder flash={flash} />}
+        {view === "query" && isAdmin && <QueryBuilder flash={flash} />}
           </main>
-          {view !== "insights" && view !== "worker" && (
-            <FloatingInsights key={`${session?.user?.id || "user"}:${activeFunnel}`} flash={flash} activeFunnel={activeFunnel} userId={session?.user?.id} />
-          )}
+          <QuickInsightsPanel key={`${session.user.id}:${activeFunnel}`} open={quickInsightsOpen} setOpen={setQuickInsightsOpen}
+            returnFocusRef={quickChatTriggerRef} flash={flash} activeFunnel={activeFunnel} userId={session.user.id} />
         </section>
       </div>
 
@@ -2386,8 +2398,8 @@ export default function App() {
       {regMapOpen && <RegPageMapModal flash={flash} onClose={() => setRegMapOpen(false)} onSaved={() => loadData()} />}
       {colEditorOpen && <ColumnEditor columns={orderedCols.filter(c => c.type !== "base" || isColVisible(c.key))} isAdmin={isAdmin} onSave={(keys) => { saveColOrder(keys); setColEditorOpen(false); }} onCancel={() => setColEditorOpen(false)} />}
       {crmContact && <CrmContactModal contact={crmContact} tab={crmContactTab} setTab={setCrmContactTab} onClose={() => setCrmContact(null)} isAdmin={isAdmin} onLink={linkSaleToRegistrant} />}
-      {emailDrill && <EmailDrillModal drill={emailDrill} loading={emailDrillLoading} onClose={() => setEmailDrill(null)} onOpenContact={(idf) => { setEmailDrill(null); openCrmContact({ email: idf }); }} />}
-      {summaryEditorOpen && <SummaryEditor cards={summaryCards} customs={customs} onSave={(cards) => { saveSummaryCards(cards); setSummaryEditorOpen(false); flash("Summary cards updated"); }} onCancel={() => setSummaryEditorOpen(false)} />}
+      {emailDrill && <EmailDrillModal drill={emailDrill} loading={emailDrillLoading} onClose={closeEmailDrill} onOpenContact={(idf) => { setEmailDrill(null); openCrmContact({ email: idf }); }} />}
+      {summaryEditorOpen && <SummaryEditor cards={summaryCards} customs={customs} onSave={saveSummaryCards} onCancel={() => setSummaryEditorOpen(false)} />}
       {salesEditorOpen && <SalesPagesModal flash={flash} onClose={() => setSalesEditorOpen(false)} onSaved={() => { setSalesPages(null); setCrmSalesPage(""); }} />}
       {toast && (<div className="fi toast-el" role={toast.type === "ok" ? "status" : "alert"} aria-live="polite" style={{ ...S.toast, borderLeft: `3px solid ${toast.type === "ok" ? "#0A7F43" : "#B42318"}` }}><I d={toast.type === "ok" ? "M20 6L9 17l-5-5" : "M12 2a10 10 0 100 20 10 10 0 000-20zM12 8v4M12 16h.01"} size={16} stroke={toast.type === "ok" ? "#0A7F43" : "#B42318"} sw={2.2} />{toast.msg}</div>)}
     </div>
@@ -2395,10 +2407,24 @@ export default function App() {
 }
 
 function SummaryEditor({ cards: initialCards, customs, onSave, onCancel }) {
-  useEscapeKey(onCancel);
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState("");
+  const dismiss = () => { if (!saving) onCancel(); };
+  useEscapeKey(dismiss);
   const dialogRef = useDialogFocus();
   const [cards, setCards] = useState(initialCards.map(c => ({ ...c })));
   const [addOpen, setAddOpen] = useState(false);
+
+  const submit = async () => {
+    if (saving) return;
+    setSaving(true);
+    setSaveError("");
+    try { await onSave(cards); }
+    catch (error) {
+      setSaveError(error.message || "Couldn’t save your summary cards. Please try again.");
+      setSaving(false);
+    }
+  };
 
   // Build full options list: base metrics + custom metrics
   const allOptions = [
@@ -2437,8 +2463,8 @@ function SummaryEditor({ cards: initialCards, customs, onSave, onCancel }) {
   };
 
   return (
-    <div className="modal-backdrop" style={S.overlay} onClick={onCancel}>
-      <div ref={dialogRef} tabIndex={-1} className="modal-inner" role="dialog" aria-modal="true" aria-label="Edit summary cards" style={{ ...S.modal, maxWidth: 560, textAlign: "left", padding: "28px 32px" }} onClick={e => e.stopPropagation()}>
+    <div className="modal-backdrop" style={S.overlay} onClick={dismiss}>
+      <div ref={dialogRef} tabIndex={-1} className="modal-inner summary-editor" role="dialog" aria-modal="true" aria-label="Edit summary cards" style={{ ...S.modal, maxWidth: 560, textAlign: "left", padding: "28px 32px" }} onClick={e => e.stopPropagation()}>
         <div style={{ display: "flex", alignItems: "center", gap: 12, marginBottom: 20 }}>
           <div style={{ width: 40, height: 40, borderRadius: 10, background: "var(--ds-blue-100)", display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
             <I d="M4 6h16M4 12h16M4 18h7" size={20} stroke="var(--ds-blue-700)" sw={2} />
@@ -2454,7 +2480,7 @@ function SummaryEditor({ cards: initialCards, customs, onSave, onCancel }) {
             <div style={{ textAlign: "center", padding: "32px 0", color: "var(--ds-gray-600)", fontSize: 13 }}>No cards configured. Add one below.</div>
           )}
           {cards.map((card, idx) => (
-            <div key={idx} style={SE.cardRow}>
+            <div key={idx} className="summary-editor-card" style={SE.cardRow}>
               <div style={{ display: "flex", flexDirection: "column", gap: 1 }}>
                 <button aria-label={`Move ${card.label} up`} style={SE.moveBtn} onClick={() => moveCard(idx, -1)} disabled={idx === 0} title="Move up">▲</button>
                 <button aria-label={`Move ${card.label} down`} style={SE.moveBtn} onClick={() => moveCard(idx, 1)} disabled={idx === cards.length - 1} title="Move down">▼</button>
@@ -2518,11 +2544,12 @@ function SummaryEditor({ cards: initialCards, customs, onSave, onCancel }) {
           </div>
         )}
 
+        {saveError && <p className="summary-save-error" role="alert">{saveError}</p>}
         <div style={{ display: "flex", gap: 10, justifyContent: "space-between" }}>
           <button style={{ ...S.btnGhost, fontSize: 13, color: "var(--ds-gray-700)" }} onClick={() => setCards(DEFAULT_SUMMARY_CARDS.map(c => ({ ...c })))}>Reset to default</button>
           <div style={{ display: "flex", gap: 10 }}>
-            <button style={{ ...S.btnLight, justifyContent: "center" }} onClick={onCancel}>Cancel</button>
-            <button style={{ ...S.btnDark, justifyContent: "center" }} onClick={() => onSave(cards)} disabled={cards.length === 0}>Save</button>
+            <button style={{ ...S.btnLight, justifyContent: "center" }} onClick={dismiss} disabled={saving}>Cancel</button>
+            <button style={{ ...S.btnDark, justifyContent: "center" }} onClick={submit} disabled={!cards.length || saving}>{saving ? "Saving…" : "Save"}</button>
           </div>
         </div>
       </div>
@@ -2574,7 +2601,7 @@ function RegPageMapModal({ flash, onClose, onSaved }) {
                 <div className="repeater-row" key={i} style={{ display: "flex", gap: 8, alignItems: "center" }}>
                   <input aria-label={`Registration page URL ${i + 1}`} style={{ ...S.inp, flex: 1, minWidth: 0, fontSize: 13 }} placeholder="https://drshumardworkshop.com/webinar" value={r.url} onChange={e => update(i, "url", e.target.value)} />
                   {split && <select aria-label={`Variant for registration page ${i + 1}`} style={{ ...S.inp, width: 130, fontSize: 13 }} value={r.variant} onChange={e => update(i, "variant", e.target.value)}>
-                    <option value="A">A</option><option value="B">B</option><option value="undetected">No variant</option>
+                    <option value="A">A</option><option value="B">B</option><option value="C">C</option><option value="undetected">No variant</option>
                   </select>}
                   <button aria-label={`Remove registration page ${i + 1}`} style={{ ...S.btnGhost, padding: "6px 9px" }} onClick={() => remove(i)} title="Remove">✕</button>
                 </div>
@@ -2803,6 +2830,18 @@ function ColumnEditor({ columns, onSave, onCancel, isAdmin }) {
   );
 }
 
+function AuthPasswordInput({ visibilityLabel, ...inputProps }) {
+  const [visible, setVisible] = useState(false);
+  return (
+    <div className="auth-password-field">
+      <input {...inputProps} type={visible ? "text" : "password"} />
+      <button type="button" aria-label={visibilityLabel} aria-pressed={visible} aria-controls={inputProps.id} onClick={() => setVisible(value => !value)}>
+        <I d={visible ? "M3 3l18 18M10.6 10.6a2 2 0 002.8 2.8M9.8 5.3A10 10 0 0112 5c5.9 0 10 7 10 7a19 19 0 01-3 3.7M6.3 6.3A22 22 0 002 12s4.1 7 10 7a11 11 0 005.7-1.7" : "M2 12s4.1-7 10-7 10 7 10 7-4.1 7-10 7S2 12 2 12zm13 0a3 3 0 11-6 0 3 3 0 016 0z"} size={18} />
+      </button>
+    </div>
+  );
+}
+
 function ForgotPasswordModal({ initialEmail, onCancel, onSent }) {
   useEscapeKey(onCancel);
   const dialogRef = useDialogFocus();
@@ -2823,15 +2862,15 @@ function ForgotPasswordModal({ initialEmail, onCancel, onSent }) {
   };
   return (
     <div className="modal-backdrop" style={S.overlay} onClick={onCancel}>
-      <form ref={dialogRef} tabIndex={-1} className="modal-inner" role="dialog" aria-modal="true" aria-label="Reset password" style={{ ...S.modal, maxWidth: 400, textAlign: "left" }} onClick={e => e.stopPropagation()} onSubmit={send}>
+      <form ref={dialogRef} tabIndex={-1} className="modal-inner auth-dialog" role="dialog" aria-modal="true" aria-label="Reset password" style={{ ...S.modal, maxWidth: 400, textAlign: "left" }} onClick={e => e.stopPropagation()} onSubmit={send}>
         <div style={{ fontSize: 18, fontWeight: 600, color: "var(--ds-gray-900)", marginBottom: 6 }}>Reset your password</div>
         <div style={{ color: "var(--ds-gray-700)", fontSize: 13, marginBottom: 18, lineHeight: 1.5 }}>Enter your account email and we'll send you a link to set a new password.</div>
-        {err && <div role="alert" style={{ background: "#FFF7F7", color: "#C00", padding: "10px 14px", borderRadius: 8, fontSize: 13, marginBottom: 14, border: "1px solid #F5B7B7" }}>{err}</div>}
-        <label htmlFor="forgot-email" style={{ display: "block", fontSize: 13, fontWeight: 500, color: "#333", marginBottom: 6 }}>Email</label>
-        <input id="forgot-email" data-dialog-initial-focus type="email" autoComplete="email" value={email} onChange={e => setEmail(e.target.value)} required style={{ width: "100%", padding: "10px 14px", borderRadius: 8, border: "1px solid var(--ds-border-hover)", fontSize: 14, outline: "none", boxSizing: "border-box", marginBottom: 20 }} />
-        <div style={{ display: "flex", gap: 10 }}>
-          <button type="button" style={{ ...S.btnLight, flex: 1, justifyContent: "center" }} onClick={onCancel}>Cancel</button>
-          <button type="submit" disabled={sending} aria-busy={sending} style={{ ...S.btnDark, flex: 1, justifyContent: "center" }}>{sending ? "Sending…" : "Send reset link"}</button>
+        {err && <div role="alert" className="auth-notice auth-error">{err}</div>}
+        <label htmlFor="forgot-email" className="auth-field-label">Email</label>
+        <input id="forgot-email" data-dialog-initial-focus type="email" autoComplete="email" value={email} onChange={e => setEmail(e.target.value)} required className="auth-input" />
+        <div className="auth-dialog-actions">
+          <button type="button" className="auth-action auth-secondary" onClick={onCancel}>Cancel</button>
+          <button type="submit" disabled={sending} aria-busy={sending} className="auth-action auth-primary">{sending ? "Sending…" : "Send reset link"}</button>
         </div>
       </form>
     </div>
@@ -3430,7 +3469,7 @@ function CrmContactModal({ contact, tab, setTab, onClose, isAdmin, onLink }) {
   };
   return (
     <div className="modal-backdrop" style={S.overlay} onClick={onClose}>
-      <div ref={dialogRef} tabIndex={-1} className="modal-inner structured-dialog" role="dialog" aria-modal="true" aria-label="Contact details" style={{ ...S.modal, maxWidth: 720, width: "92%", maxHeight: "85vh", padding: 0, textAlign: "left", display: "flex", flexDirection: "column", overflow: "hidden" }} onClick={e => e.stopPropagation()}>
+      <div ref={dialogRef} tabIndex={-1} className="modal-inner structured-dialog report-detail-dialog" role="dialog" aria-modal="true" aria-label="Contact details" style={{ ...S.modal, maxWidth: 720, width: "92%", maxHeight: "85vh", padding: 0, textAlign: "left", display: "flex", flexDirection: "column", overflow: "hidden" }} onClick={e => e.stopPropagation()}>
         <div style={{ padding: "20px 24px", borderBottom: "1px solid var(--ds-border)", display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 16 }}>
           <div style={{ minWidth: 0 }}>
             <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 4, flexWrap: "wrap" }}>
@@ -3450,7 +3489,7 @@ function CrmContactModal({ contact, tab, setTab, onClose, isAdmin, onLink }) {
                   <button style={{ ...S.btnLight, padding: "4px 10px", fontSize: 12 }} onClick={() => setLinkOpen(true)} title="Attribute this person's events to their real registrant."><I d="M10 13a5 5 0 007.1 0l2-2a5 5 0 00-7.1-7.1l-1.1 1.1M14 11a5 5 0 00-7.1 0l-2 2A5 5 0 0012 20.1l1.1-1.1" size={13} /> Link to registrant</button>
                 ) : (
                   <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
-                    <input aria-label="Registrant email to link" autoFocus style={{ ...S.inp, padding: "6px 10px", fontSize: 12, minWidth: 240, width: "auto" }} placeholder="registrant email to attribute to…" value={linkTo} onChange={e => setLinkTo(e.target.value)} onKeyDown={e => { if (e.key === "Enter") submitLink(); }} />
+                    <input aria-label="Registrant email to link" autoFocus style={{ ...S.inp, padding: "6px 10px", fontSize: 14, minWidth: 0, width: "min(240px, 100%)" }} placeholder="registrant email to attribute to…" value={linkTo} onChange={e => setLinkTo(e.target.value)} onKeyDown={e => { if (e.key === "Enter") submitLink(); }} />
                     <button style={{ ...S.btnDark, padding: "6px 12px", fontSize: 12 }} onClick={submitLink} disabled={!linkTo.trim()}>Link</button>
                     <button style={{ ...S.btnGhost, padding: "6px 8px", fontSize: 12 }} onClick={() => { setLinkOpen(false); setLinkTo(""); }}>Cancel</button>
                   </div>
@@ -3575,7 +3614,7 @@ function EmailDrillModal({ drill, loading, onClose, onOpenContact }) {
   };
   return (
     <div className="modal-backdrop" style={S.overlay} onClick={onClose}>
-      <div ref={dialogRef} tabIndex={-1} className="modal-inner structured-dialog" role="dialog" aria-modal="true" aria-label="Email click details" style={{ ...S.modal, maxWidth: 860, width: "94%", maxHeight: "85vh", padding: 0, textAlign: "left", display: "flex", flexDirection: "column", overflow: "hidden" }} onClick={e => e.stopPropagation()}>
+      <div ref={dialogRef} tabIndex={-1} className="modal-inner structured-dialog report-detail-dialog" role="dialog" aria-modal="true" aria-label="Email click details" style={{ ...S.modal, maxWidth: 860, width: "94%", maxHeight: "85vh", padding: 0, textAlign: "left", display: "flex", flexDirection: "column", overflow: "hidden" }} onClick={e => e.stopPropagation()}>
         <div style={{ padding: "20px 24px", borderBottom: "1px solid var(--ds-border)", display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: 16 }}>
           <div>
             <div style={{ fontSize: 11, fontWeight: 700, textTransform: "uppercase", letterSpacing: "0.05em", color: "var(--ds-gray-700)" }}>Email source</div>
@@ -4425,6 +4464,7 @@ function QueryBuilder({ flash }) {
                 <option value="">All</option>
                 <option value="A">A</option>
                 <option value="B">B</option>
+                <option value="C">C</option>
                 <option value="undetected">Undetected</option>
               </select>
             </div>
@@ -5049,64 +5089,35 @@ function InsightsChat({ flash, isMobile, activeFunnel, userId, mode = "insights"
   );
 }
 
-function FloatingInsights({ flash, activeFunnel, userId }) {
-  const [open, setOpen] = useState(false);
-  const launcherRef = useRef(null);
+function QuickInsightsPanel({ open, setOpen, returnFocusRef, flash, activeFunnel, userId }) {
   const panelRef = useRef(null);
-
+  const [hasOpened, setHasOpened] = useState(false);
   useEffect(() => {
     if (!open) return;
+    setHasOpened(true);
     const focusFrame = requestAnimationFrame(() => panelRef.current?.querySelector("textarea")?.focus());
-    return () => cancelAnimationFrame(focusFrame);
-  }, [open]);
-
+    const outside = event => {
+      if (!panelRef.current?.contains(event.target)) setOpen(false);
+    };
+    document.addEventListener("pointerdown", outside);
+    return () => {
+      cancelAnimationFrame(focusFrame);
+      document.removeEventListener("pointerdown", outside);
+    };
+  }, [open, setOpen]);
   const closePanel = () => {
     setOpen(false);
-    requestAnimationFrame(() => launcherRef.current?.focus());
+    const trigger = returnFocusRef.current?.isConnected ? returnFocusRef.current : document.querySelector(".mast-brand");
+    trigger?.focus({ preventScroll: true });
   };
-
   return (
-    <div className={`floating-insights${open ? " is-open" : ""}`}>
-      <div
-        ref={panelRef}
-        id="floating-insights-panel"
-        className="floating-insights-panel"
-        role="dialog"
-        aria-label="AI insights"
-        aria-hidden={!open ? "true" : undefined}
-        inert={!open ? "" : undefined}
-        hidden={!open}
-        onKeyDown={event => {
-          if (event.key !== "Escape") return;
-          if (panelRef.current?.querySelector('[aria-label="Conversation history"]')) return;
-          event.preventDefault();
-          closePanel();
-        }}
-      >
-        <InsightsChat
-          key={`${userId || "user"}:${activeFunnel}:floating-v2`}
-          flash={flash}
-          isMobile={false}
-          activeFunnel={activeFunnel}
-          userId={userId}
-          compact
-          active={open}
-          onClose={closePanel}
-        />
-      </div>
-      <button
-        ref={launcherRef}
-        type="button"
-        className="floating-insights-launcher"
-        aria-haspopup="dialog"
-        aria-expanded={open}
-        aria-controls="floating-insights-panel"
-        aria-label={open ? "Close AI insights" : "Open AI insights"}
-        onClick={() => open ? closePanel() : setOpen(true)}
-      >
-        <span className="floating-insights-launcher-icon"><I d="M9.7 17h4.6M12 3v1m6.4 1.6l-.7.7M21 12h-1M4 12H3m3.3-5.7l-.7-.7m2.8 9.9a5 5 0 117.1 0l-.6.6A3.4 3.4 0 0014 18.5V19a2 2 0 11-4 0v-.5c0-.9-.4-1.8-1-2.4l-.6-.6z" size={17} sw={1.9} /></span>
-        <span className="floating-insights-launcher-label">AI insights</span>
-      </button>
+    <div ref={panelRef} className="mast-chat-panel" role="dialog" aria-label="Quick insights" hidden={!open} inert={!open ? "" : undefined}
+      onKeyDown={event => {
+        if (event.key !== "Escape" || panelRef.current?.querySelector('[aria-label="Conversation history"]')) return;
+        event.preventDefault();
+        closePanel();
+      }}>
+      {(hasOpened || open) && <InsightsChat flash={flash} isMobile={false} activeFunnel={activeFunnel} userId={userId} compact active={open} onClose={closePanel} />}
     </div>
   );
 }
@@ -5117,39 +5128,46 @@ const CSS = `
 :root{
   color-scheme:light;
   --ds-background-100:#fff;
-  --ds-background-200:#fafafa;
-  --ds-gray-100:#f2f2f2;
-  --ds-gray-200:#ebebeb;
+  --ds-background-200:#f7f8fa;
+  --ds-gray-100:#f1f2f4;
+  --ds-gray-200:#e9eaed;
   --ds-gray-300:#e6e6e6;
   --ds-gray-400:#d4d4d4;
   --ds-gray-500:#b5b5b5;
-  --ds-gray-600:#666;
-  --ds-gray-700:#4d4d4d;
-  --ds-gray-800:#333;
-  --ds-gray-900:#171717;
-  --ds-blue-100:#eef6ff;
+  --ds-gray-600:#626770;
+  --ds-gray-700:#4c515a;
+  --ds-gray-800:#30343b;
+  --ds-gray-900:#17191d;
+  --ds-blue-100:#edf4ff;
   --ds-blue-200:#e1f0ff;
-  --ds-blue-600:#0070f3;
-  --ds-blue-700:#0060d1;
-  --ds-green-100:#eefbf3;
-  --ds-green-600:#0a7f43;
+  --ds-blue-600:#0068d7;
+  --ds-blue-700:#12549f;
+  --ds-green-100:#edf8f1;
+  --ds-green-600:#096b40;
   --ds-red-100:#fff2f2;
   --ds-red-600:#b42318;
-  --ds-amber-100:#fff7e6;
-  --ds-amber-700:#a35200;
-  --ds-border:#eaeaea;
-  --ds-border-hover:#cfcfcf;
-  --ds-focus:#171717;
-  --ds-shadow-small:0 1px 2px rgba(0,0,0,.04);
-  --ds-shadow-menu:0 12px 24px rgba(0,0,0,.10);
-  --ds-shadow-dialog:0 24px 48px rgba(0,0,0,.16);
+  --ds-amber-100:#fff6e2;
+  --ds-amber-700:#805000;
+  --ds-amber-border:#ead3a3;
+  --ds-border:#dfe2e6;
+  --ds-rule:#eceef1;
+  --ds-border-hover:#b4bac4;
+  --ds-input-border:#8a9099;
+  --ds-focus:#0068d7;
+  --ds-control:linear-gradient(180deg,#fff 0%,#f6f7f9 100%);
+  --ds-primary:linear-gradient(180deg,#373b42 0%,#1a1c21 100%);
+  --ds-shadow-small:inset 0 1px 0 rgba(255,255,255,.85),0 1px 2px rgba(22,29,41,.07);
+  --ds-shadow-card:0 1px 2px rgba(22,29,41,.05),0 4px 12px rgba(22,29,41,.035);
+  --ds-shadow-primary:inset 0 1px 0 rgba(255,255,255,.17),0 1px 3px rgba(16,20,28,.22);
+  --ds-shadow-menu:0 3px 8px rgba(22,29,41,.06),0 16px 44px rgba(22,29,41,.13);
+  --ds-shadow-dialog:0 4px 12px rgba(22,29,41,.07),0 24px 80px rgba(22,29,41,.17);
   --ds-radius-small:6px;
   --ds-radius:8px;
   --ds-radius-large:12px;
 }
 *,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
 html{background:var(--ds-background-200)}
-body{-webkit-font-smoothing:antialiased;-moz-osx-font-smoothing:grayscale;background:var(--ds-background-200);color:var(--ds-gray-900);font-family:'Geist',-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif}
+body{-webkit-font-smoothing:antialiased;-moz-osx-font-smoothing:grayscale;text-rendering:optimizeLegibility;background:var(--ds-background-200);color:var(--ds-gray-900);font-family:'Geist',-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif}
 button,input,select,textarea{font:inherit}
 button{transition:background-color 150ms ease,border-color 150ms ease,color 150ms ease,box-shadow 150ms ease,transform 150ms ease,filter 150ms ease}
 button:not(:disabled){cursor:pointer}
@@ -5157,93 +5175,28 @@ button:disabled{cursor:not-allowed;opacity:.48}
 button:not(:disabled):hover{filter:brightness(.97)}
 button:not(:disabled):active{transform:translateY(1px)}
 input,select,textarea{accent-color:var(--ds-gray-900)}
-button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible,[tabindex]:focus-visible{outline:2px solid var(--ds-focus)!important;outline-offset:2px!important;box-shadow:0 0 0 2px var(--ds-background-100)!important}
+button:focus-visible,summary:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible,[tabindex]:focus-visible{outline:2px solid var(--ds-focus)!important;outline-offset:2px;box-shadow:0 0 0 2px var(--ds-background-100)}
 a:focus-visible{outline:2px solid var(--ds-focus);outline-offset:3px;border-radius:2px}
 ::-webkit-scrollbar{width:5px;height:5px}::-webkit-scrollbar-track{background:transparent}::-webkit-scrollbar-thumb{background:var(--ds-gray-400);border-radius:3px}::-webkit-scrollbar-thumb:hover{background:var(--ds-gray-500)}
 @keyframes fu{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:translateY(0)}}
 @keyframes fo{from{opacity:0}to{opacity:1}}
 .fi{animation:fu 300ms cubic-bezier(0.16, 1, 0.3, 1)}
-.trow:hover{background:var(--ds-background-200)!important}
-.trow:hover .rowBtn{opacity:1}
-.trow:nth-child(even){background:var(--ds-background-200)}
-.trow.selected, .trow.selected:hover, .trow.selected:nth-child(even){background:var(--ds-blue-100)!important;box-shadow:none}
-.trow.selected .sticky-col, .trow.selected:hover .sticky-col, .trow.selected:nth-child(even) .sticky-col{background:var(--ds-blue-100)!important}
-.rowBtn{opacity:0;transition:opacity 150ms ease}
 .chat-history-delete:hover,.chat-history-delete:focus-visible{color:var(--ds-red-600)!important;background:var(--ds-red-100)!important}
 
-/* Sticky Day/Date columns */
-.sticky-col { position: sticky; z-index: 2; background: inherit; }
-.sticky-col-1 { left: 0; }
-.sticky-col-2 { left: 64px; }
-thead .sticky-col { background: var(--ds-background-200); z-index: 3; }
-.trow .sticky-col { background: #fff; }
-.trow:nth-child(even) .sticky-col { background: var(--ds-background-200); }
-.trow:hover .sticky-col { background: var(--ds-background-200) !important; }
-.sticky-col-2::after {
-  content: ''; position: absolute; top: 0; right: -6px; bottom: 0; width: 6px;
-  background: linear-gradient(90deg, rgba(0,0,0,0.04), transparent);
-  pointer-events: none;
-}
-
-input:focus,select:focus,textarea:focus{border-color:var(--ds-border-hover)!important;box-shadow:0 0 0 3px rgba(0,0,0,.06)!important}
+input:focus,select:focus,textarea:focus{border-color:var(--ds-focus)!important;box-shadow:0 0 0 3px rgba(0,104,215,.12)}
+input::placeholder,textarea::placeholder{color:var(--ds-gray-600);opacity:1}
+.sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap;border:0}
 ::selection{background:rgba(0,112,243,.16)}
 
 /* ─── Mobile Responsive (≤768px) ──────────────────────────────── */
 @media (max-width: 768px) {
-  /* Main */
-  .main-content {
-    padding: 16px 12px 40px !important;
-  }
-
   /* Title row */
   .title-row {
     flex-direction: column !important; align-items: stretch !important; gap: 12px !important;
   }
-  .title-row h1 { font-size: 20px !important; }
-
-  /* Summary strip — 2-column grid on mobile (parent gap handles dividers) */
-  .summary-strip {
-    grid-template-columns: repeat(2, 1fr) !important;
-  }
-  .summary-strip > div {
-    padding: 12px 14px !important;
-    gap: 4px !important;
-  }
-  .summary-strip .strip-val-row > span:first-child {
-    font-size: 19px !important;
-  }
-  .summary-strip > div > div:first-child {
-    font-size: 11px !important;
-  }
-
-  /* Stack value + badge vertically on mobile */
-  .strip-val-row {
-    flex-direction: column !important;
-    align-items: flex-start !important;
-    gap: 6px !important;
-  }
-
-  /* Toolbar */
-  .toolbar-row {
-    flex-direction: column !important;
-    align-items: stretch !important;
-    gap: 10px !important;
-  }
-  .toolbar-controls {
-    flex-wrap: wrap !important;
-  }
-  /* Hide List/Board toggle on mobile — board is auto-forced */
-  .list-board-toggle {
-    display: none !important;
-  }
   /* Search bar full-width on mobile */
   .search-wrap {
     width: 100% !important;
-  }
-
-  /* Board grid on mobile */
-  .boardGrid {
-    grid-template-columns: 1fr !important;
   }
 
   /* Forms */
@@ -5288,19 +5241,11 @@ input:focus,select:focus,textarea:focus{border-color:var(--ds-border-hover)!impo
     transform: none !important;
   }
 
-  /* Login form */
-  .login-form {
-    padding: 32px 20px !important;
-  }
-
-  /* table action buttons always visible on mobile (no hover) */
-  .rowBtn { opacity: 1 !important; }
 }
 
 /* Tablet (769px - 1024px) minor tweaks */
 @media (min-width: 769px) and (max-width: 1024px) {
-  .main-content { padding: 24px 20px 48px !important; }
-  .summary-strip > div { padding: 18px !important; }
+  .main-content { padding: 24px var(--overview-gutter, 20px) 48px !important; }
 }
 
 /* ─── Geist application shell ─────────────────────────────────── */
@@ -5331,41 +5276,12 @@ input:focus,select:focus,textarea:focus{border-color:var(--ds-border-hover)!impo
 }
 .geist-select-option:hover,.geist-select-option:focus-visible{background:var(--ds-gray-100);color:var(--ds-gray-900)}
 .geist-select-option.is-selected{color:var(--ds-gray-900);font-weight:600}
-.app-layout{min-height:100dvh;display:flex;flex-direction:column;background:var(--ds-background-200)}
-.app-navbar{
-  height:64px;position:sticky;top:0;z-index:120;flex:0 0 64px;
-  border-bottom:1px solid var(--ds-border)
-}
-.navbar-main{
-  position:relative;width:100%;height:64px;padding:0 24px;display:flex;align-items:center;gap:18px;min-width:0;
-  background:rgba(255,255,255,.94);-webkit-backdrop-filter:saturate(180%) blur(14px);backdrop-filter:saturate(180%) blur(14px)
-}
-.navbar-left{display:flex;align-items:center;gap:16px;min-width:0;flex:0 0 auto}
-.navbar-brand{display:flex;align-items:center;gap:9px;min-width:0}
-.navbar-brand-mark{
-  width:30px;height:30px;border-radius:8px;display:grid;place-items:center;flex:0 0 auto;
-  background:var(--ds-gray-900);color:#fff;font-size:14px;font-weight:700;letter-spacing:-.03em
-}
-.navbar-brand-copy{display:flex;flex-direction:column;line-height:1.05;white-space:nowrap}
-.navbar-brand-copy strong{font-size:13px;font-weight:650;color:var(--ds-gray-900);letter-spacing:-.015em}
-.navbar-brand-copy span{margin-top:3px;font-size:10px;font-weight:500;color:var(--ds-gray-600)}
-.navbar-workspace{
-  min-width:134px;padding-left:16px;border-left:1px solid var(--ds-border);
-  display:flex;flex-direction:column;align-items:flex-start;gap:2px
-}
-.navbar-workspace-label{font-size:9px;line-height:11px;font-weight:650;letter-spacing:.055em;text-transform:uppercase;color:var(--ds-gray-600)}
-.workspace-geist-select{width:154px;height:20px}
-.workspace-geist-select .geist-select-trigger{
-  width:100%;min-width:0;height:20px;padding:0;border:0;border-radius:4px;background:transparent;
-  color:var(--ds-gray-900);font-size:12px;font-weight:550;box-shadow:none
-}
-.workspace-geist-select .geist-select-trigger:hover,.workspace-geist-select.is-open .geist-select-trigger{background:transparent}
-.workspace-geist-select .geist-select-menu{top:35px;min-width:190px}
-.overview-date-controls{display:flex;align-items:center;justify-content:flex-end;gap:8px}
+.overview-layout{--overview-gutter:clamp(24px,2.35vw,42px)}
+
 .geist-date-picker{position:relative}
 .geist-date-picker-trigger{
-  min-width:172px;height:36px;padding:0 10px;display:flex;align-items:center;gap:8px;
-  border:1px solid var(--ds-border);border-radius:var(--ds-radius);background:var(--ds-background-100);
+  min-width:154px;height:38px;padding:0 12px;display:flex;align-items:center;gap:9px;
+  border:1px solid var(--ds-border);border-radius:var(--ds-radius);background:var(--ds-control);
   color:var(--ds-gray-800);font-size:13px;font-weight:500;box-shadow:var(--ds-shadow-small)
 }
 .geist-date-picker-trigger>span{min-width:0;flex:1;text-align:left;white-space:nowrap}
@@ -5394,9 +5310,9 @@ input:focus,select:focus,textarea:focus{border-color:var(--ds-border-hover)!impo
 .geist-date-apply{border:1px solid var(--ds-gray-900);background:var(--ds-gray-900);color:#fff}
 .split-test-settings{position:relative}
 .split-test-trigger{
-  height:34px;padding:0 10px;display:flex;align-items:center;gap:7px;border:1px solid var(--ds-border);
-  border-radius:var(--ds-radius);background:var(--ds-background-100);color:var(--ds-gray-700);
-  font-size:12px;font-weight:550;box-shadow:var(--ds-shadow-small)
+  height:36px;padding:0 11px;display:flex;align-items:center;gap:7px;border:1px solid var(--ds-border);
+  border-radius:var(--ds-radius);background:var(--ds-control);color:var(--ds-gray-800);
+  font-size:13px;font-weight:500;box-shadow:var(--ds-shadow-small)
 }
 .split-test-trigger:hover,.split-test-settings.is-open .split-test-trigger{border-color:var(--ds-border-hover);background:var(--ds-gray-100);color:var(--ds-gray-900)}
 .split-test-label-mobile{display:none}
@@ -5432,156 +5348,69 @@ input:focus,select:focus,textarea:focus{border-color:var(--ds-border-hover)!impo
   from{opacity:0;transform:translateX(-50%) translateY(6px)}
   to{opacity:1;transform:translateX(-50%) translateY(0)}
 }
-.navbar-current{display:none;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px;font-weight:600;color:var(--ds-gray-800)}
-.navbar-routes{position:absolute;left:50%;transform:translateX(-50%);height:64px;display:flex;align-items:stretch;gap:8px;min-width:0}
-.navbar-route{
-  position:relative;height:64px;padding:0 12px;border:0;background:transparent;
-  color:var(--ds-gray-700);font-size:13px;font-weight:500;white-space:nowrap
-}
-.navbar-route:hover{color:var(--ds-gray-900);background:var(--ds-gray-100)}
-.navbar-route.is-active{color:var(--ds-gray-900);font-weight:600}
-.navbar-route.is-active::after{content:'';position:absolute;left:12px;right:12px;bottom:-1px;height:2px;border-radius:2px 2px 0 0;background:var(--ds-gray-900)}
-.navbar-actions{margin-left:auto;display:flex;align-items:center;gap:8px;min-width:max-content}
-.icon-button,.app-navbar .mobile-menu-toggle{
-  width:34px;height:34px;display:inline-flex;align-items:center;justify-content:center;padding:0;
-  border:1px solid var(--ds-border);border-radius:var(--ds-radius);background:var(--ds-background-100);
-  color:var(--ds-gray-700);box-shadow:var(--ds-shadow-small)
-}
-.icon-button:hover,.app-navbar .mobile-menu-toggle:hover{border-color:var(--ds-border-hover);background:var(--ds-gray-100);color:var(--ds-gray-900)}
-.app-navbar .mobile-menu-toggle{display:none!important}
-.navbar-dropdown{position:relative;height:34px}
-.navbar-dropdown>summary{list-style:none}
-.navbar-dropdown>summary::-webkit-details-marker{display:none}
-.navbar-dropdown-trigger{
-  height:34px;padding:0 10px;display:inline-flex;align-items:center;gap:5px;
-  border:1px solid var(--ds-border);border-radius:var(--ds-radius);background:var(--ds-background-100);
-  color:var(--ds-gray-700);font-size:12px;font-weight:550;box-shadow:var(--ds-shadow-small);cursor:pointer
-}
-.navbar-dropdown-trigger:hover,.navbar-dropdown[open] .navbar-dropdown-trigger{border-color:var(--ds-border-hover);background:var(--ds-gray-100);color:var(--ds-gray-900)}
-.navbar-dropdown.has-active .navbar-dropdown-trigger{color:var(--ds-gray-900);border-color:var(--ds-gray-400);font-weight:650}
-.navbar-dropdown[open] .navbar-dropdown-trigger svg{transform:rotate(180deg)}
-.navbar-popover{
-  position:absolute;top:49px;right:0;z-index:150;width:220px;padding:6px;
-  background:var(--ds-background-100);border:1px solid var(--ds-border);border-radius:var(--ds-radius-large);
-  box-shadow:var(--ds-shadow-menu);animation:fu 150ms cubic-bezier(.16,1,.3,1)
-}
-.navbar-popover-label{padding:7px 8px 6px;font-size:10px;font-weight:650;letter-spacing:.05em;text-transform:uppercase;color:var(--ds-gray-600)}
-.navbar-popover button{
-  width:100%;min-height:36px;padding:8px;display:flex;align-items:center;gap:9px;
-  border:0;border-radius:6px;background:transparent;color:var(--ds-gray-700);font-size:12px;font-weight:500;text-align:left
-}
-.navbar-popover button:hover{background:var(--ds-gray-100);color:var(--ds-gray-900)}
-.navbar-popover button.is-active{background:var(--ds-gray-900);color:#fff}
-.navbar-popover-divider{height:1px;margin:5px 2px;background:var(--ds-border)}
-.account-trigger{width:34px;height:34px;display:grid;place-items:center;cursor:pointer;border-radius:50%}
-.account-trigger:hover .account-avatar,.account-dropdown[open] .account-avatar{border-color:var(--ds-border-hover);background:var(--ds-gray-200)}
-.account-avatar{
-  width:30px;height:30px;border-radius:50%;display:grid;place-items:center;flex:0 0 auto;
-  background:var(--ds-gray-100);color:var(--ds-gray-800);font-size:12px;font-weight:650;border:1px solid var(--ds-border)
-}
-.account-popover{width:248px}
-.account-popover-identity{padding:10px 9px 8px;display:flex;flex-direction:column;min-width:0}
-.account-popover-identity strong{font-size:13px;font-weight:600;color:var(--ds-gray-900)}
-.account-popover-identity span{margin-top:3px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11px;color:var(--ds-gray-600)}
-.account-popover-identity small{align-self:flex-start;margin-top:8px;padding:2px 6px;border-radius:5px;background:var(--ds-gray-100);font-size:10px;font-weight:600;color:var(--ds-gray-700)}
-.workspace-shell{width:100%;min-width:0;flex:1;display:flex;flex-direction:column}
-.nav-menu-scrim{position:fixed;inset:64px 0 0;z-index:0;border:0;background:rgba(0,0,0,.26);-webkit-backdrop-filter:blur(2px);backdrop-filter:blur(2px)}
-.nav-menu-panel{
-  position:fixed;top:64px;left:0;right:0;z-index:1;max-height:calc(100dvh - 64px);overflow-y:auto;
-  padding:20px 24px 24px;background:var(--ds-background-100);border-bottom:1px solid var(--ds-border);
-  box-shadow:var(--ds-shadow-dialog);animation:nav-menu-in 180ms cubic-bezier(.16,1,.3,1)
-}
-@keyframes nav-menu-in{from{opacity:0;transform:translateY(-8px)}to{opacity:1;transform:none}}
-.nav-menu-header{display:flex;align-items:center;justify-content:space-between;gap:16px;padding-bottom:16px;border-bottom:1px solid var(--ds-border)}
-.nav-menu-header>div{display:flex;flex-direction:column;min-width:0}
-.nav-menu-header strong{font-size:15px;font-weight:650;color:var(--ds-gray-900)}
-.nav-menu-header span{margin-top:3px;font-size:11px;color:var(--ds-gray-600)}
-.nav-menu-close{width:34px;height:34px;display:grid;place-items:center;border:1px solid var(--ds-border);border-radius:var(--ds-radius);background:var(--ds-background-100);color:var(--ds-gray-700)}
-.menu-workspace{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:16px 0;border-bottom:1px solid var(--ds-border)}
-.menu-workspace>span{font-size:12px;font-weight:600;color:var(--ds-gray-700)}
-.menu-workspace-geist-select{min-width:180px}
-.menu-workspace-geist-select .geist-select-trigger{width:100%;min-width:180px}
-.menu-workspace-geist-select .geist-select-menu{right:0;left:auto;min-width:200px}
-.nav-menu-groups{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:24px;padding:20px 0}
-.nav-menu-group{display:flex;flex-direction:column;gap:4px}
-.nav-menu-label{padding:0 10px 5px;font-size:10px;font-weight:650;letter-spacing:.055em;text-transform:uppercase;color:var(--ds-gray-600)}
-.nav-menu-group button,.nav-menu-utilities button{
-  width:100%;min-height:40px;padding:0 10px;display:flex;align-items:center;gap:10px;
-  border:1px solid transparent;border-radius:var(--ds-radius);background:transparent;color:var(--ds-gray-700);font-size:13px;font-weight:500;text-align:left
-}
-.nav-menu-group button:hover,.nav-menu-utilities button:hover{background:var(--ds-gray-100);color:var(--ds-gray-900)}
-.nav-menu-group button.is-active{background:var(--ds-gray-900);border-color:var(--ds-gray-900);color:#fff}
-.nav-menu-footer{padding-top:16px;border-top:1px solid var(--ds-border)}
-.nav-menu-utilities{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-bottom:16px}
-.nav-menu-utilities button{border-color:var(--ds-border);background:var(--ds-background-100);box-shadow:var(--ds-shadow-small)}
-.nav-menu-account{display:flex;align-items:center;gap:10px;padding:12px;border-radius:var(--ds-radius-large);background:var(--ds-background-200);border:1px solid var(--ds-border)}
-.nav-menu-account>div{min-width:0;flex:1;display:flex;flex-direction:column}
-.nav-menu-account strong{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px;font-weight:600;color:var(--ds-gray-900)}
-.nav-menu-account>div span{margin-top:3px;font-size:11px;color:var(--ds-gray-600)}
-.nav-menu-account>button{width:34px;height:34px;display:grid;place-items:center;border:0;border-radius:6px;background:transparent;color:var(--ds-gray-600)}
-.nav-menu-account>button:hover{background:var(--ds-red-100);color:var(--ds-red-600)}
-
 /* ─── Core surfaces and controls ──────────────────────────────── */
 .main-content{width:100%}
 .main-content.chat-main{padding:0!important;max-width:none!important;margin:0!important;overflow:hidden}
 .fi{animation-duration:220ms}
 .title-row h1{font-feature-settings:'ss01' 1,'ss06' 1}
-.summary-strip{isolation:isolate}
-.summary-strip>div{transition:background-color 150ms ease}
-.summary-strip>div:not(.strip-pad):hover{background:var(--ds-background-200)!important}
-.summary-strip .strip-pad{display:none!important}
-.summary-card{position:relative;min-height:168px;overflow:hidden}
-.summary-sparkline{
-  position:relative;width:calc(100% + 40px);height:72px;margin:8px -20px -20px;
-  overflow:hidden;outline:none;touch-action:pan-y;background:linear-gradient(180deg,transparent,rgba(0,0,0,.012))
+.overview-toolbar{
+  position:relative;padding:12px var(--overview-gutter);margin-bottom:14px;background:var(--ds-background-100);
+  border:1px solid var(--ds-border);border-radius:var(--ds-radius-large);box-shadow:var(--ds-shadow-card)
 }
-.summary-sparkline svg{display:block;width:100%;height:100%;overflow:visible}
-.summary-sparkline-baseline{stroke:var(--ds-border);stroke-width:1;vector-effect:non-scaling-stroke}
-.summary-sparkline-area{pointer-events:none}
-.summary-sparkline-line{fill:none;stroke:var(--summary-chart-accent);stroke-width:2;vector-effect:non-scaling-stroke;pointer-events:none}
-.summary-sparkline-single-dot{fill:var(--summary-chart-accent);stroke:var(--ds-background-100);stroke-width:2;vector-effect:non-scaling-stroke;pointer-events:none}
-.summary-sparkline-rule{stroke:var(--ds-gray-400);stroke-width:1;stroke-dasharray:2 3;vector-effect:non-scaling-stroke;pointer-events:none}
-.summary-sparkline-dot{fill:var(--ds-background-100);stroke:var(--summary-chart-accent);stroke-width:2;vector-effect:non-scaling-stroke;pointer-events:none}
-.summary-sparkline-readout{
-  position:absolute;top:4px;z-index:2;min-width:max-content;padding:4px 6px;display:flex;align-items:center;gap:5px;
-  border:1px solid var(--ds-border);border-radius:5px;background:rgba(255,255,255,.96);box-shadow:var(--ds-shadow-small);
-  color:var(--ds-gray-600);font-size:10px;line-height:1.2;pointer-events:none
+.overview-toolbar.joins-table,.overview-table-wrap{margin-inline:calc(-1 * var(--overview-gutter))}
+.overview-toolbar.joins-table{margin-bottom:0;border-inline:0;border-radius:0;box-shadow:none}
+.toolbar-controls,.overview-utility-actions{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
+.overview-utility-actions{margin-left:auto}
+.overview-search{flex:0 1 184px;min-width:140px}
+.search-wrap:focus-within{outline:2px solid var(--ds-focus);outline-offset:2px}
+.search-wrap input:focus,.search-wrap input:focus-visible{outline:none!important;box-shadow:none}
+.list-board-toggle,.variant-toggle{
+  display:inline-flex;align-items:stretch;gap:2px;padding:3px;background:var(--ds-gray-100);border:1px solid var(--ds-border);
+  border-radius:9px;box-shadow:inset 0 1px 2px rgba(22,29,41,.04)
 }
-.summary-sparkline-readout strong{color:var(--ds-gray-900);font-weight:650;font-variant-numeric:tabular-nums}
-.summary-sparkline:focus-visible{outline:2px solid var(--ds-focus);outline-offset:-3px}
-.summary-sparkline.is-empty{display:flex;align-items:center;justify-content:center;color:var(--ds-gray-500);font-size:11px}
-.toolbar-row{padding:12px;background:var(--ds-background-100);border:1px solid var(--ds-border);border-radius:var(--ds-radius-large)}
-.overview-toolbar{justify-content:center!important;align-items:center!important}
-.overview-toolbar .toolbar-controls{justify-content:center!important}
-.overview-utility-actions{display:contents}
-.list-board-toggle,.variant-toggle{min-height:34px}
-.list-board-toggle button,.variant-toggle button{border:0;margin:0;min-height:28px}
-.search-wrap:focus-within{border-color:var(--ds-border-hover)!important;box-shadow:0 0 0 3px rgba(0,0,0,.06)!important}
-.table-wrap{scrollbar-gutter:stable}
+.list-board-toggle button,.variant-toggle button{
+  min-height:28px;min-width:30px;display:inline-flex;align-items:center;justify-content:center;gap:6px;padding:3px 10px;
+  border:1px solid transparent;border-radius:6px;background:transparent;color:var(--ds-gray-700);font-size:13px;font-weight:550;white-space:nowrap
+}
+.list-board-toggle [aria-pressed="false"]:hover,.variant-toggle [aria-pressed="false"]:hover{color:var(--ds-gray-900);background:#fff}
+.list-board-toggle [aria-pressed="true"]{background:var(--ds-primary);color:#fff;border-color:var(--ds-gray-900);box-shadow:var(--ds-shadow-primary)}
+.variant-toggle [aria-pressed="true"]{background:#fff;color:var(--ds-blue-700);border-color:#b3c9e6;box-shadow:var(--ds-shadow-small)}
+.list-board-toggle button:focus-visible,.variant-toggle button:focus-visible{outline-offset:0}
+.lens-menu-trigger .toolbar-action-label{max-width:16ch;overflow:hidden;text-overflow:ellipsis}
+
+/* Opaque sticky cells share their row's surface at every scroll position. */
 .overview-table-wrap{
-  width:calc(100% + 48px)!important;max-width:none!important;margin-inline:-24px;
-  border-left:0!important;border-right:0!important;border-radius:0!important
+  --day-width:74px;container-type:inline-size;isolation:isolate;overflow-x:auto;
+  border-bottom:1px solid var(--ds-border);background:#fff
 }
-@media (min-width:769px) and (max-width:1024px){
-  .overview-table-wrap{width:calc(100% + 40px)!important;margin-inline:-20px}
-}
-/* Excel-style: the table scrolls inside a viewport-high box, so the sticky header row
-   and Day/Date columns stay pinned (a page-level scroll would carry the header away). */
-.overview-table-wrap{max-height:calc(100dvh - 140px);overflow:auto!important}
 table{font-variant-numeric:tabular-nums}
 thead th{position:sticky;top:0;z-index:1}
 tbody tr{transition:background-color 120ms ease}
 tbody tr:hover{background:var(--ds-background-200)}
-.trow:nth-child(even){background:var(--ds-background-100)}
-.trow:hover{background:var(--ds-background-200)!important}
-.trow.selected,.trow.selected:hover,.trow.selected:nth-child(even){
-  background:var(--ds-blue-100)!important;box-shadow:none
+.overview-table-wrap thead th{z-index:2}
+.overview-table-wrap th:not(.sticky-col){min-width:86px}
+.overview-table-wrap .sticky-col{position:sticky;z-index:1}
+.overview-table-wrap thead .sticky-col{z-index:3}
+.sticky-col-1{left:0;width:var(--day-width);min-width:var(--day-width);max-width:var(--day-width)}
+.sticky-col-2{left:var(--day-width);width:88px;min-width:88px;white-space:nowrap}
+.sticky-col-2::after{content:'';position:absolute;inset:0 -6px 0 auto;width:6px;border-left:1px solid var(--ds-border);background:linear-gradient(90deg,rgba(22,29,41,.055),transparent);pointer-events:none}
+.overview-table-wrap .trow{--row-surface:#fff;background:var(--row-surface)}
+.trow:nth-child(even){--row-surface:#fcfcfd}
+.trow.is-today{--row-surface:#f3faf6}
+.trow:hover,.trow:focus-within{--row-surface:#f2f4f7}
+.trow.selected,.trow.selected:hover,.trow.selected:focus-within{--row-surface:var(--ds-blue-100)}
+.trow .sticky-col{background:var(--row-surface)}
+.trow.selected .sticky-col-1{box-shadow:inset 3px 0 var(--ds-blue-600)}
+.trow:focus-visible{outline-offset:-2px}
+.row-date{font-weight:550;font-size:14px;white-space:nowrap}
+.unavailable-metric{color:var(--ds-gray-600);font-weight:450}
+.spend-divider td{background:linear-gradient(105deg,#fff1d8,#fffbf3 58%);border-block:1px solid var(--ds-amber-border)}
+.spend-note{
+  position:sticky;left:0;width:100cqw;max-width:100%;display:flex;align-items:center;justify-content:center;gap:10px;padding:10px 14px;
+  color:var(--ds-amber-700);font-size:13px;line-height:1.5;text-align:center
 }
-.trow.selected .sticky-col,.trow.selected:hover .sticky-col,.trow.selected:nth-child(even) .sticky-col{background:var(--ds-blue-100)!important}
-.trow .sticky-col{background:var(--ds-background-100)}
-.trow:nth-child(even) .sticky-col{background:var(--ds-background-100)}
-.trow:hover .sticky-col{background:var(--ds-background-200)!important}
-.rowBtn:focus-visible{opacity:1}
+.spend-note-icon{display:grid;place-items:center;flex:0 0 23px;height:23px;border-radius:50%;border:1px solid var(--ds-amber-border);background:var(--ds-amber-100)}
+.spend-note strong{font-weight:650}
 code,pre{font-family:'Geist Mono',ui-monospace,SFMono-Regular,Menlo,monospace}
 .form-card{border-radius:var(--ds-radius-large)!important}
 .form-grid input{font-variant-numeric:tabular-nums}
@@ -5593,21 +5422,7 @@ code,pre{font-family:'Geist Mono',ui-monospace,SFMono-Regular,Menlo,monospace}
 .modal-inner{animation:dialog-in 180ms cubic-bezier(.16,1,.3,1)}
 @keyframes backdrop-in{from{opacity:0}to{opacity:1}}
 @keyframes dialog-in{from{opacity:0;transform:translateY(8px) scale(.985)}to{opacity:1;transform:none}}
-.floating-insights{
-  position:fixed;right:24px;bottom:20px;z-index:110;display:flex;flex-direction:column;align-items:flex-end;gap:10px
-}
-.floating-insights-panel{
-  position:absolute;right:0;bottom:58px;width:min(430px,calc(100vw - 32px));height:min(650px,calc(100dvh - 112px));
-  overflow:hidden;border:1px solid var(--ds-border);border-radius:14px;background:var(--ds-background-100);
-  box-shadow:0 20px 48px rgba(0,0,0,.16),0 2px 8px rgba(0,0,0,.08);animation:dialog-in 180ms cubic-bezier(.16,1,.3,1)
-}
 .floating-insights-chat{height:100%!important}
-.floating-insights-launcher{
-  min-height:46px;padding:0 14px 0 8px;display:inline-flex;align-items:center;gap:9px;border:1px solid var(--ds-gray-900);
-  border-radius:24px;background:var(--ds-gray-900);color:#fff;box-shadow:0 10px 28px rgba(0,0,0,.2);font-size:13px;font-weight:600
-}
-.floating-insights-launcher-icon{width:30px;height:30px;display:grid;place-items:center;border-radius:50%;background:rgba(255,255,255,.12)}
-.floating-insights-launcher-label{white-space:nowrap}
 .floating-insights-chat pre{max-width:100%;overflow-x:auto}
 .md-table-wrap{
   -webkit-overflow-scrolling:touch;overscroll-behavior-inline:contain;scrollbar-width:thin;
@@ -5639,12 +5454,53 @@ code,pre{font-family:'Geist Mono',ui-monospace,SFMono-Regular,Menlo,monospace}
 .insights-input-card textarea:focus,.insights-input-card textarea:focus-visible{outline:none!important;box-shadow:none!important}
 .toast-el{right:24px!important;left:auto!important;transform:none!important;bottom:82px!important}
 .auth-shell{
-  background-color:var(--ds-background-200);
-  background-image:linear-gradient(var(--ds-border) 1px,transparent 1px),linear-gradient(90deg,var(--ds-border) 1px,transparent 1px);
-  background-size:32px 32px;background-position:center center
+  box-sizing:border-box;min-height:100dvh;display:grid;place-items:center;
+  padding:clamp(16px,4vw,40px);background:#f5f6f9;color:#171b22
 }
-.auth-shell::before{content:'';position:fixed;inset:0;pointer-events:none;background:radial-gradient(circle at center,rgba(250,250,250,.25) 0%,var(--ds-background-200) 72%)}
-.login-form{position:relative;border-radius:var(--ds-radius-large)!important;border-color:var(--ds-border)!important;box-shadow:0 12px 32px rgba(0,0,0,.06)!important}
+.login-form{
+  width:100%;max-width:418px;padding:clamp(22px,5vw,36px);border:1px solid #dce0e8;border-radius:16px;
+  background:#fff;box-shadow:0 2px 6px #1a244008,0 14px 40px #1a244009
+}
+.auth-heading{margin-bottom:25px}
+.auth-mark{display:inline-flex;margin-bottom:20px}
+.auth-mark .mast-mark{width:36px;height:36px}
+.auth-heading h1{margin:0;color:#171b22;font-size:clamp(1.75rem,4vw,2rem);font-weight:650;line-height:1.12;letter-spacing:-.055em}
+.auth-heading p,.auth-hint{margin:6px 0 0;color:#58616e;font-size:14px;line-height:1.5;overflow-wrap:anywhere}
+.auth-field{margin:0 0 16px}
+.auth-field label,.auth-field-label{display:block;margin:0 0 6px;color:#29313d;font-size:14px;font-weight:550}
+.auth-input{
+  display:block;min-width:0;width:100%;height:46px;padding:0 12px;border:1px solid #b8bfcd;
+  border-radius:8px;background:#fff;color:#171b22;font:inherit;font-size:16px;line-height:1.4
+}
+.auth-shell,.auth-dialog{--ds-focus:#304fdf}
+.auth-password-field{position:relative}
+.auth-password-field input{padding-right:46px}
+.auth-password-field button{
+  position:absolute;right:1px;top:1px;width:44px;height:44px;display:grid;place-items:center;
+  border:0;border-radius:7px;background:transparent;color:#556173
+}
+.auth-password-field button:hover,.auth-password-field button[aria-pressed="true"]{color:#304fdf;background:#edf0ff}
+.auth-action{
+  min-height:46px;width:100%;display:flex;align-items:center;justify-content:center;gap:9px;
+  padding:9px 13px;border-radius:8px;font:inherit;font-size:14px;font-weight:600;line-height:1.4
+}
+.auth-primary{border:1px solid #304fdf;background:#304fdf;color:#fff}
+.auth-primary:hover:enabled{background:#243dbf}
+.auth-primary:disabled{opacity:.65}
+.auth-secondary{border:1px solid #cfd4de;background:#fff;color:#283240}
+.auth-secondary:hover{background:#f5f6f9}
+.auth-help{text-align:center}
+.auth-forgot{
+  min-height:44px;padding:4px 10px;border:0;background:transparent;color:#293fab;
+  font:inherit;font-size:14px;font-weight:550;text-decoration:underline;text-underline-offset:3px
+}
+.auth-divider{display:flex;gap:12px;align-items:center;margin:3px 0 16px;color:#5b6575;font-size:13px}
+.auth-divider::before,.auth-divider::after{content:"";height:1px;flex:1;background:#dce0e8}
+.auth-hint{margin-top:14px;font-size:13px;text-align:center}
+.auth-notice{margin:0 0 16px;padding:10px 12px;border:1px solid #cbd4ff;border-radius:8px;background:#f0f3ff;color:#293f9c;font-size:14px;line-height:1.45;overflow-wrap:anywhere}
+.auth-notice.auth-error{color:#922c25;background:#fff4f2;border-color:#edc9c4}
+.auth-dialog-actions{display:flex;gap:8px;margin-top:20px}
+.auth-dialog-actions .auth-action{flex:1}
 
 /* Geist date picker */
 .react-datepicker{font-family:'Geist',sans-serif!important;border:1px solid var(--ds-border)!important;border-radius:var(--ds-radius-large)!important;box-shadow:var(--ds-shadow-menu)!important;overflow:hidden}
@@ -5653,56 +5509,32 @@ code,pre{font-family:'Geist Mono',ui-monospace,SFMono-Regular,Menlo,monospace}
 .react-datepicker__day--keyboard-selected{background:var(--ds-gray-200)!important;color:var(--ds-gray-900)!important}
 .react-datepicker__day:hover{border-radius:6px!important;background:var(--ds-gray-100)!important}
 
-@media (max-width:1180px){
-  .navbar-routes,.navbar-workspace,.desktop-only{display:none!important}
-  .app-navbar .mobile-menu-toggle{display:inline-flex!important}
-  .navbar-current{display:block}
-  .navbar-left{flex:1}
+@media (min-width:769px) and (max-width:1060px){
+  .toolbar-controls:has(.variant-toggle){display:grid;grid-template-columns:max-content minmax(0,1fr) minmax(150px,200px)}
+  .variant-toggle{justify-self:start}
+  .toolbar-controls:has(.variant-toggle) .overview-utility-actions{grid-column:1 / 3;margin-left:0}
+  .overview-search{max-width:100%}
 }
 @media (max-width:768px){
-  .app-navbar{height:58px;flex-basis:58px}
-  .navbar-main{height:58px;padding:0 14px;gap:10px}
-  .navbar-left{gap:10px}
-  .navbar-brand-copy span{display:none}
-  .navbar-current{padding-left:10px;border-left:1px solid var(--ds-border)}
-  .nav-menu-scrim{inset:58px 0 0}
-  .nav-menu-panel{top:58px;max-height:calc(100dvh - 58px);padding:18px 14px 20px}
-  .nav-menu-groups{grid-template-columns:1fr;gap:20px}
-  .menu-workspace{align-items:stretch;flex-direction:column;gap:7px}
-  .menu-workspace-geist-select,.menu-workspace-geist-select .geist-select-trigger{width:100%;min-width:0}
-  .menu-workspace-geist-select .geist-select-menu{position:static;width:100%;max-width:none;margin-top:6px}
-  .overview-date-controls{width:100%}
+  .overview-layout{--overview-gutter:clamp(12px,4vw,20px)}
   .geist-date-picker,.geist-date-picker-trigger{width:100%}
   .geist-date-picker-panel{position:fixed;left:14px;right:14px;top:70px;width:auto;max-height:calc(100dvh - 110px)}
   .fi{animation-name:fo}
-  .main-content{padding:20px 14px 48px!important}
-  .summary-strip{grid-template-columns:repeat(2,minmax(0,1fr))!important}
-  .summary-card{min-height:138px}
-  .summary-sparkline{width:calc(100% + 28px);height:58px;margin:6px -14px -12px}
-  .toolbar-row{padding:10px!important}
-  .overview-toolbar{position:relative;padding:6px!important}
-  .overview-toolbar .toolbar-controls{display:flex!important;flex-wrap:nowrap!important;justify-content:center!important;align-items:center!important;gap:6px!important;grid-template-columns:none!important}
-  .overview-toolbar .overview-search{display:none!important}
-  .overview-utility-actions{position:static;display:flex;flex:0 0 auto;align-items:center;justify-content:center;gap:4px}
-  .overview-utility-actions .column-editor-trigger{order:1}
-  .overview-utility-actions .split-test-settings{position:static;order:2;flex:0 0 auto;display:block}
-  .overview-utility-actions .lens-menu-root{position:static;order:3;flex:0 0 auto;display:block}
+  .main-content{padding:20px var(--overview-gutter,14px) 48px!important}
+  .overview-toolbar{padding-block:9px}
+  .overview-utility-actions{gap:5px}
+  .overview-utility-actions .split-test-settings,.overview-utility-actions .lens-menu-root{position:static}
   .overview-utility-actions .column-editor-trigger,.overview-utility-actions .lens-menu-trigger{
-    width:34px;min-width:34px;height:34px;min-height:34px;padding:0!important;justify-content:center;gap:0
+    width:36px;height:36px;min-height:36px;padding:0!important;justify-content:center;gap:0
   }
   .overview-utility-actions .toolbar-action-label,.overview-utility-actions .toolbar-action-caret{display:none}
-  .overview-utility-actions .split-test-trigger{padding:0 7px;gap:5px}
-  .overview-utility-actions .split-test-label-desktop{display:none}
+  .overview-utility-actions .split-test-trigger{padding:0 8px;gap:4px}
+  .overview-utility-actions .split-test-label-desktop,.overview-utility-actions .split-test-trigger>svg:last-child{display:none}
   .overview-utility-actions .split-test-label-mobile{display:inline}
-  .overview-utility-actions .split-test-trigger>svg:last-child{display:none}
   .overview-utility-actions .split-test-popover,.overview-utility-actions .lens-menu-popover{
     left:50%;right:auto;max-width:calc(100vw - 48px);transform:translateX(-50%)
   }
-  .overview-table-wrap{width:calc(100% + 28px)!important;margin-inline:-14px}
-  .variant-toggle{display:flex!important;flex:0 1 auto;width:auto!important;min-width:0;overflow:visible;padding:2px!important;gap:1px!important}
-  .variant-toggle button{flex:0 0 auto!important;height:28px;padding:0 6px!important;justify-content:center;white-space:nowrap;font-size:11.5px!important}
-  .variant-toggle button:nth-child(2),.variant-toggle button:nth-child(3){width:28px;padding-inline:0!important}
-  .boardGrid{grid-template-columns:1fr!important}
+  .variant-toggle button{min-height:30px;padding-inline:7px}
   .form-section-grid{grid-template-columns:1fr}
   .repeater-row{flex-wrap:wrap}
   .repeater-row input,.repeater-row select{width:100%!important;flex:1 1 100%!important}
@@ -5717,35 +5549,9 @@ code,pre{font-family:'Geist Mono',ui-monospace,SFMono-Regular,Menlo,monospace}
   }
   .modal-inner.structured-dialog{padding:0!important}
   .main-content.chat-main{padding:0!important}
-  .floating-insights{right:14px;bottom:14px}
-  .floating-insights-panel{
-    position:fixed;left:10px;right:10px;bottom:70px;width:auto;height:min(700px,calc(100dvh - 82px));
-    border-radius:14px
-  }
   .toast-el{left:14px!important;right:14px!important;bottom:76px!important;max-width:none!important}
   .insights-outer{height:calc(100dvh - 58px)!important}
   .floating-insights-chat{height:100%!important}
-}
-@media (max-width:480px){
-  .overview-toolbar .variant-toggle{display:flex!important}
-  .overview-toolbar .variant-toggle button{width:auto}
-  .overview-toolbar .variant-toggle button:nth-child(2),.overview-toolbar .variant-toggle button:nth-child(3){width:28px}
-}
-@media (max-width:360px){
-  .overview-toolbar .toolbar-controls{gap:4px!important}
-  .overview-utility-actions{gap:3px}
-  .overview-utility-actions .column-editor-trigger,.overview-utility-actions .lens-menu-trigger,.overview-utility-actions .split-test-trigger{
-    width:32px;min-width:32px;height:32px;min-height:32px;padding:0!important
-  }
-  .overview-utility-actions .split-test-label-mobile{display:none}
-  .overview-toolbar .variant-toggle button{height:27px;padding-inline:5px!important;font-size:11px!important}
-  .overview-toolbar .variant-toggle button:nth-child(2),.overview-toolbar .variant-toggle button:nth-child(3){width:27px;padding-inline:0!important}
-}
-@media (max-width:380px){
-  .summary-strip{grid-template-columns:1fr!important}
-  .navbar-brand-copy{display:none}
-  .topbar-text-action{width:34px!important;padding:0!important}
-  .topbar-text-action span{display:none}
 }
 @media (prefers-reduced-motion:reduce){
   *,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;scroll-behavior:auto!important;transition-duration:.01ms!important}
@@ -5759,39 +5565,29 @@ const S = {
   logoT: { fontSize: 15, fontWeight: 700, color: "var(--ds-gray-900)", letterSpacing: "-0.01em" },
   logoSub: { fontSize: 11, color: "var(--ds-gray-700)", fontWeight: 500, display: "none" }, // Hidden for cleaner look
   tzPill: { display: "inline-flex", alignItems: "center", gap: 5, padding: "5px 12px", background: "var(--ds-gray-100)", color: "var(--ds-gray-700)", fontSize: 12, fontWeight: 600, borderRadius: 100 },
-  main: { width: "100%", maxWidth: "none", margin: 0, padding: "28px 24px 64px" },
-  titleRow: { display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 24, gap: 16, flexWrap: "wrap" },
-  pageTitle: { fontSize: 24, fontWeight: 600, color: "var(--ds-gray-900)", letterSpacing: "-0.03em", lineHeight: 1.25 },
+  main: { width: "100%", padding: "30px var(--overview-gutter, clamp(18px, 2.6vw, 44px)) 72px" },
+  titleRow: { display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 20, gap: 16, flexWrap: "wrap" },
+  pageTitle: { fontSize: "clamp(1.75rem, 2.5vw, 2.2rem)", fontWeight: 600, color: "var(--ds-gray-900)", letterSpacing: "-0.05em", lineHeight: 1.15 },
   pageSub: { fontSize: 13, color: "var(--ds-gray-700)", fontWeight: 400, marginTop: 5, display: "block", lineHeight: 1.45 },
   // Grid (not flex) so columns are always uniform and dividers align across rows.
   // The 1px gap on a colored parent doubles as the divider; cells have white bg.
   strip: { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", gap: 1, border: "1px solid var(--ds-border)", borderRadius: 12, background: "var(--ds-border)", marginBottom: 24, overflow: "hidden", boxShadow: "var(--ds-shadow-small)" },
   stripCell: { background: "var(--ds-background-100)", padding: "20px", display: "flex", flexDirection: "column", gap: 8, minWidth: 0 },
   stripLabel: { fontSize: 12, fontWeight: 500, color: "var(--ds-gray-700)" },
-  stripValRow: { display: "flex", alignItems: "baseline", gap: 12 },
   stripVal: { fontSize: 28, fontWeight: 600, color: "var(--ds-gray-900)", letterSpacing: "-0.035em", lineHeight: 1, fontVariantNumeric: "tabular-nums" },
-  pctBadge: { display: "inline-flex", alignItems: "center", gap: 2, padding: "2px 6px", fontSize: 12, fontWeight: 600, borderRadius: 4 },
-  toolbar: { display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 16 },
-  listBoardToggle: { display: "flex", background: "var(--ds-gray-100)", padding: 3, borderRadius: 8, border: "1px solid var(--ds-border)", gap: 2 },
-  listToggleActive: { background: "var(--ds-background-100)", padding: "6px 12px", borderRadius: 6, fontSize: 13, fontWeight: 500, color: "var(--ds-gray-900)", display: "flex", alignItems: "center", gap: 6, boxShadow: "var(--ds-shadow-small)", whiteSpace: "nowrap" },
-  listToggleInactive: { background: "transparent", padding: "6px 12px", borderRadius: 6, fontSize: 13, fontWeight: 500, color: "var(--ds-gray-700)", display: "flex", alignItems: "center", gap: 6, cursor: "pointer", whiteSpace: "nowrap" },
   searchWrap: { display: "flex", alignItems: "center", gap: 8, padding: "8px 11px", minHeight: 36, background: "var(--ds-background-100)", border: "1px solid var(--ds-border)", borderRadius: 8, width: 260, boxShadow: "var(--ds-shadow-small)" },
   searchInput: { border: "none", outline: "none", background: "transparent", fontFamily: fn, fontSize: 13, color: "var(--ds-gray-900)", width: "100%", fontWeight: 400 },
-  tableWrap: { background: "var(--ds-background-100)", border: "1px solid var(--ds-border)", overflowX: "auto", boxShadow: "var(--ds-shadow-small)", width: "100%", maxWidth: "100%", borderRadius: 12 },
-  table: { width: "100%", borderCollapse: "collapse", fontSize: 13, minWidth: 900 },
-  th: { padding: "11px 14px", textAlign: "center", verticalAlign: "middle", fontSize: 12, fontWeight: 550, color: "var(--ds-gray-700)", textTransform: "none", borderBottom: "1px solid var(--ds-border)", background: "var(--ds-background-200)", whiteSpace: "normal", lineHeight: 1.35 },
-  td: { padding: "11px 14px", borderBottom: "1px solid var(--ds-border)", verticalAlign: "middle", textAlign: "center" },
-  tdNum: { padding: "11px 14px", borderBottom: "1px solid var(--ds-border)", fontWeight: 500, fontVariantNumeric: "tabular-nums", color: "var(--ds-gray-900)", fontSize: 13, textAlign: "center" },
-  tdMoney: { padding: "11px 14px", borderBottom: "1px solid var(--ds-border)", fontWeight: 500, fontVariantNumeric: "tabular-nums", color: "var(--ds-gray-900)", fontSize: 13, textAlign: "center" },
-  dayPill: { display: "inline-block", padding: "3px 8px", background: "var(--ds-gray-100)", color: "var(--ds-gray-700)", fontSize: 11, fontWeight: 600, borderRadius: 6, letterSpacing: "0.02em", textTransform: "uppercase", border: "1px solid var(--ds-border)" },
+  table: { width: "100%", borderCollapse: "separate", borderSpacing: 0, fontSize: 13 },
+  th: { padding: "12px", textAlign: "center", verticalAlign: "middle", fontSize: 12, fontWeight: 600, color: "var(--ds-gray-700)", borderBottom: "1px solid var(--ds-border)", background: "var(--ds-background-200)", whiteSpace: "normal", overflowWrap: "break-word", lineHeight: 1.35 },
+  td: { padding: "9px 12px", borderBottom: "1px solid var(--ds-rule)", verticalAlign: "middle", textAlign: "center" },
+  tdNum: { padding: "9px 12px", borderBottom: "1px solid var(--ds-rule)", fontFamily: mono, fontWeight: 450, fontVariantNumeric: "tabular-nums", color: "var(--ds-gray-900)", fontSize: 13, textAlign: "center", whiteSpace: "nowrap" },
+  tdMoney: { padding: "9px 12px", borderBottom: "1px solid var(--ds-rule)", fontFamily: mono, fontWeight: 550, fontVariantNumeric: "tabular-nums", color: "var(--ds-gray-900)", fontSize: 13, textAlign: "center", whiteSpace: "nowrap" },
   todayDot: { display: "inline-block", width: 6, height: 6, borderRadius: "50%", background: "#F97316", marginLeft: 4, verticalAlign: "middle" },
-  purchBadge: { display: "inline-block", padding: "2px 7px", background: "var(--ds-green-100)", color: "var(--ds-green-600)", fontWeight: 600, borderRadius: 5, border: "1px solid rgba(10,127,67,.16)" },
   thHighlight: { background: "var(--ds-green-100)", color: "var(--ds-green-600)", borderBottom: "1px solid rgba(10,127,67,.18)" },
   tdHighlight: { background: "rgba(238,251,243,.72)" },
   emptyTd: { padding: 56, textAlign: "center", color: "var(--ds-gray-600)", fontSize: 14, fontWeight: 450 },
-  rowAct: { background: "var(--ds-background-100)", border: "1px solid var(--ds-border)", borderRadius: 6, cursor: "pointer", padding: "6px", display: "inline-flex", alignItems: "center", boxShadow: "var(--ds-shadow-small)" },
-  btnDark: { minHeight: 34, display: "inline-flex", alignItems: "center", justifyContent: "center", gap: 6, padding: "7px 14px", fontSize: 13, fontWeight: 550, fontFamily: fn, background: "var(--ds-gray-900)", color: "#fff", border: "1px solid var(--ds-gray-900)", borderRadius: 8, cursor: "pointer", boxShadow: "var(--ds-shadow-small)", whiteSpace: "nowrap" },
-  btnLight: { minHeight: 34, display: "inline-flex", alignItems: "center", justifyContent: "center", gap: 6, padding: "7px 12px", fontSize: 13, fontWeight: 500, fontFamily: fn, background: "var(--ds-background-100)", color: "var(--ds-gray-900)", border: "1px solid var(--ds-border)", borderRadius: 8, cursor: "pointer", boxShadow: "var(--ds-shadow-small)", whiteSpace: "nowrap" },
+  btnDark: { minHeight: 36, display: "inline-flex", alignItems: "center", justifyContent: "center", gap: 6, padding: "7px 14px", fontSize: 13, fontWeight: 550, fontFamily: fn, background: "var(--ds-primary)", color: "#fff", border: "1px solid var(--ds-gray-900)", borderRadius: 8, cursor: "pointer", boxShadow: "var(--ds-shadow-primary)", whiteSpace: "nowrap" },
+  btnLight: { minHeight: 36, display: "inline-flex", alignItems: "center", justifyContent: "center", gap: 6, padding: "7px 12px", fontSize: 13, fontWeight: 500, fontFamily: fn, background: "var(--ds-control)", color: "var(--ds-gray-900)", border: "1px solid var(--ds-border)", borderRadius: 8, cursor: "pointer", boxShadow: "var(--ds-shadow-small)", whiteSpace: "nowrap" },
   btnGhost: { minHeight: 34, display: "inline-flex", alignItems: "center", justifyContent: "center", padding: "7px 9px", background: "transparent", color: "var(--ds-gray-700)", border: "1px solid transparent", borderRadius: 8, cursor: "pointer" },
   overlay: { position: "fixed", inset: 0, background: "rgba(0,0,0,.38)", display: "flex", alignItems: "center", justifyContent: "center", padding: 20, zIndex: 200, backdropFilter: "blur(4px)" },
   modal: { background: "var(--ds-background-100)", border: "1px solid var(--ds-border)", borderRadius: 12, padding: 28, textAlign: "center", maxWidth: 400, width: "90%", boxShadow: "var(--ds-shadow-dialog)" },
@@ -5803,19 +5599,11 @@ const S = {
   fs: { fontSize: 14, color: "var(--ds-gray-700)", maxWidth: 440, margin: "0 auto", lineHeight: 1.5 },
   fcard: { background: "var(--ds-background-100)", border: "1px solid var(--ds-border)", borderRadius: 12, padding: 28, boxShadow: "var(--ds-shadow-small)" },
   fgrid: { display: "grid", gridTemplateColumns: "1fr 1fr", gap: 20 },
-  fl: { display: "block", fontSize: 12, fontWeight: 550, color: "var(--ds-gray-800)", marginBottom: 6 },
+  fl: { display: "block", fontSize: 13, fontWeight: 550, color: "var(--ds-gray-800)", marginBottom: 6 },
   hint: { fontSize: 12, color: "var(--ds-gray-600)", marginTop: 6, lineHeight: 1.45 },
-  inp: { width: "100%", minHeight: 40, padding: "9px 12px", background: "var(--ds-background-100)", border: "1px solid var(--ds-border-hover)", borderRadius: 8, fontFamily: fn, fontSize: 14, fontWeight: 400, color: "var(--ds-gray-900)", transition: "border-color 0.15s ease, box-shadow .15s ease", boxShadow: "var(--ds-shadow-small)" },
+  inp: { width: "100%", minHeight: 40, padding: "9px 12px", background: "var(--ds-background-100)", border: "1px solid var(--ds-input-border)", borderRadius: 8, fontFamily: fn, fontSize: 14, fontWeight: 400, color: "var(--ds-gray-900)", transition: "border-color 0.15s ease, box-shadow .15s ease", boxShadow: "var(--ds-shadow-small)" },
   fa: { display: "flex", justifyContent: "flex-end", gap: 10, marginTop: 28, paddingTop: 20, borderTop: "1px solid var(--ds-border)" },
   fmtB: { minHeight: 34, padding: "7px 13px", fontSize: 13, fontWeight: 500, fontFamily: fn, background: "var(--ds-background-100)", color: "var(--ds-gray-700)", border: "1px solid var(--ds-border)", borderRadius: 6, cursor: "pointer" },
   fmtA: { minHeight: 34, padding: "7px 13px", fontSize: 13, fontWeight: 550, fontFamily: fn, background: "var(--ds-gray-900)", color: "#fff", border: "1px solid var(--ds-gray-900)", borderRadius: 6, cursor: "pointer" },
   prev: { padding: 24, background: "var(--ds-background-200)", border: "1px dashed var(--ds-border-hover)", borderRadius: 8, textAlign: "center" },
-  boardGrid: { display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(280px, 1fr))", gap: 16 },
-  boardCard: { background: "var(--ds-background-100)", border: "1px solid var(--ds-border)", borderRadius: 12, padding: 20, boxShadow: "var(--ds-shadow-small)", display: "flex", flexDirection: "column" },
-  boardCardHeader: { display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 14, borderBottom: "1px solid var(--ds-border)", paddingBottom: 14 },
-  boardCardBody: { display: "flex", flexDirection: "column", gap: 12, flex: 1 },
-  bcItem: { display: "flex", justifyContent: "space-between", alignItems: "center", fontSize: 13 },
-  bcLabel: { color: "var(--ds-gray-700)", fontWeight: 450 },
-  bcVal: { color: "var(--ds-gray-900)", fontWeight: 600, fontVariantNumeric: "tabular-nums" },
-  boardCardActions: { display: "flex", justifyContent: "flex-end", gap: 8, marginTop: 16, paddingTop: 14, borderTop: "1px solid var(--ds-border)" },
 };

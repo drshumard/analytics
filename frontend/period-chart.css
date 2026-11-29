@@ -1,0 +1,44 @@
+.period-chart {
+  position: relative;
+  width: 100%;
+  min-width: 0;
+  border-radius: 4px;
+  color: #172538;
+  touch-action: pan-y pinch-zoom;
+}
+.period-chart[role="slider"] { cursor: crosshair; }
+.period-chart-plot { display: block; width: 100%; height: auto; }
+.pc-axis { fill: #556479; font: 11px 'Geist', sans-serif; font-variant-numeric: tabular-nums; }
+.pc-grid { stroke: #e4e8ef; stroke-width: 1; }
+.pc-baseline { stroke: #c9d2de; stroke-width: 1; }
+.pc-current, .pc-prior { fill: none; stroke-linejoin: round; stroke-linecap: round; }
+.pc-current { stroke: #355ed3; stroke-width: 2.75; }
+.pc-prior { stroke: #75839a; stroke-width: 1.85; stroke-dasharray: 5 5; }
+.pc-current-point { fill: #355ed3; }
+.pc-prior-point { fill: #75839a; }
+.pc-cursor { stroke: #7e8da5; stroke-width: 1; stroke-dasharray: 3 4; }
+.pc-current-selected, .pc-prior-selected { fill: #fff; stroke-width: 2.4; }
+.pc-current-selected { stroke: #355ed3; }
+.pc-prior-selected { stroke: #75839a; }
+.pc-tip {
+  pointer-events: none;
+  position: absolute;
+  top: 6px;
+  z-index: 1;
+  padding: 9px 11px;
+  border: 1px solid #d5dee9;
+  border-radius: 8px;
+  box-shadow: 0 3px 14px #17253812;
+  background: #fff;
+  color: #172538;
+  font-size: .77rem;
+  line-height: 1.4;
+  font-variant-numeric: tabular-nums;
+}
+.pc-tip > div { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 2px 7px; }
+.pc-tip > div + div { margin-top: 5px; }
+.pc-tip-series { display: inline-flex; align-items: center; gap: 6px; color: #526177; }
+.pc-tip-series::before { content: ''; display: inline-block; width: 12px; border-top: 2px solid #355ed3; }
+.pc-tip-prior::before { border-color: #75839a; border-top-style: dashed; }
+.pc-tip strong { font-weight: 600; overflow-wrap: anywhere; }
+.period-chart-empty { display: grid; min-height: 190px; place-items: center; color: #586578; font-size: .875rem; }

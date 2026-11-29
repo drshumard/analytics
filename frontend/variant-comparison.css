@@ -1,0 +1,100 @@
+.vc-panel {
+  --vc-rule: #dce2eb;
+  --vc-muted: #546276;
+  --vc-tint: #f5f7fc;
+  --vc-color: #52617c;
+  min-width: 0;
+  color: #192235;
+  background: #fff;
+  border: 1px solid var(--vc-rule);
+  border-radius: 10px;
+}
+.vc-head, .vc-controls { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px 20px; padding-inline: clamp(14px, 1.8vw, 28px); }
+.vc-head { padding-top: 20px; padding-bottom: 14px; }
+.vc-head h2 { margin: 0; font-size: clamp(1.1rem, 1.5vw, 1.45rem); line-height: 1.22; font-weight: 630; letter-spacing: -.045em; }
+.vc-head p { margin: 4px 0 0; font-size: .825rem; line-height: 1.4; color: var(--vc-muted); }
+.vc-metric-button, .vc-variants button {
+  display: inline-flex; align-items: center; justify-content: center; gap: 7px;
+  min-height: 36px; padding: 5px 11px;
+  border: 1px solid #d1d9e6; border-radius: 6px; background: #fff; color: #39475b;
+  font: inherit; font-weight: 550; font-size: .83rem; line-height: 1.35; cursor: pointer;
+}
+.vc-metric-button > span { font-variant-numeric: tabular-nums; color: #586680; background: #edf1f7; border-radius: 4px; padding: 0 5px; font-size: .77rem; }
+.vc-metric-button:hover, .vc-variants button:hover { background: #f6f8fc; }
+.vc-controls { padding-bottom: 17px; }
+.vc-variants { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.vc-control-label { font-size: .8rem; color: var(--vc-muted); font-weight: 550; }
+.vc-control-label { margin-right: 2px; }
+.vc-variants button { min-width: 42px; }
+.vc-variants button[aria-pressed="true"] { background: #f2f5ff; color: #273a75; border-color: #a5b4de; }
+.vc-variants button i, .vc-arm i { width: 8px; height: 8px; border-radius: 50%; flex: 0 0 8px; background: var(--vc-color); }
+.vc-variants button[aria-pressed="false"] i { background: #fff; border: 1.5px solid #7a8798; }
+.vc-variants button:disabled { cursor: default; }
+.vc-panel button:focus-visible, .vc-panel select:focus-visible, .vc-panel input:focus-visible { outline: 2px solid #304fdf; outline-offset: 2px; }
+.vc-matrix { width: 100%; }
+.vc-matrix table { margin: 0; width: 100%; border-collapse: collapse; table-layout: fixed; font-size: .93rem; line-height: 1.35; }
+.vc-matrix :is(td, th) { padding: 13px clamp(12px, 1.8vw, 28px); text-align: left; vertical-align: middle; border: 0; border-top: 1px solid var(--vc-rule); white-space: normal; overflow-wrap: anywhere; }
+.vc-matrix thead th { position: static; background: #f7f8fb; color: #42516a; font-weight: 550; font-size: .81rem; }
+.vc-matrix th:first-child { width: 34%; }
+.vc-matrix td:nth-child(2) { background: #fafbfe; }
+.vc-matrix tbody tr:hover { background: transparent; }
+.vc-arm { display: inline-flex; align-items: center; gap: 6px; color: #263247; font-weight: 640; }
+.vc-baseline-picker { display: flex; flex-direction: column; justify-content: center; position: relative; min-height: 44px; width: fit-content; max-width: 100%; }
+.vc-baseline-picker select { position: absolute; opacity: 0; inset: 0; width: 100%; height: 100%; padding: 0; cursor: pointer; font: inherit; font-size: 1rem; }
+.vc-baseline-picker svg { flex: 0 0 auto; color: #3d53a0; }
+.vc-baseline-picker:has(select:focus-visible) { outline: 2px solid #304fdf; outline-offset: 2px; border-radius: 2px; }
+.vc-matrix thead th:has(.vc-baseline-picker) { padding-block: 5px; }
+.vc-matrix th small, .vc-coverage { display: block; margin: 3px 0 0; color: var(--vc-muted); font-size: .755rem; line-height: 1.4; font-weight: 450; }
+.vc-matrix tbody th small { max-width: 35ch; }
+.vc-metric-name { color: #2c384b; font-weight: 600; }
+.vc-numbers { display: flex; align-items: baseline; flex-wrap: wrap; gap: 2px 9px; font-variant-numeric: tabular-nums; }
+.vc-numbers strong { font-size: 1rem; font-weight: 620; letter-spacing: -.025em; }
+.vc-difference { color: #4d5c73; font-size: .78rem; font-weight: 530; }
+.vc-track { height: 4px; margin-top: 7px; width: 100%; max-width: 220px; background: #e9edf4; border-radius: 2px; overflow: hidden; }
+.vc-track i { display: block; height: 100%; border-radius: inherit; background: var(--vc-color); }
+.vc-note, .vc-empty { margin: 0; padding: 12px clamp(14px, 1.8vw, 28px); border-top: 1px solid var(--vc-rule); color: var(--vc-muted); font-size: .8rem; line-height: 1.45; }
+.vc-empty { padding-block: 30px; }
+.vc-dialog { margin: auto; padding: 0; width: min(405px, calc(100vw - 24px)); max-width: none; max-height: none; color: #192235; border-radius: 12px; border: 1px solid #cad3df; background: #fff; box-shadow: 0 16px 60px #10223a2e; }
+.vc-dialog::backdrop { background: #0d19264d; }
+.vc-dialog-body { display: flex; flex-direction: column; gap: 12px; padding: 17px; max-height: min(590px, calc(100dvh - 28px)); }
+.vc-dialog header, .vc-dialog footer, .vc-bulk { display: flex; gap: 10px; align-items: center; }
+.vc-dialog header, .vc-dialog footer { justify-content: space-between; }
+.vc-dialog h3 { margin: 0; font-size: 1.14rem; font-weight: 610; letter-spacing: -.03em; }
+.vc-dialog h3:focus { outline: none; }
+.vc-close { width: 36px; height: 36px; border: 0; border-radius: 6px; background: #f4f6fa; color: #2a394e; font-size: 1.4rem; }
+.vc-dialog input[type="search"] { width: 100%; min-height: 42px; padding: 8px 12px; border: 1px solid #ced7e5; border-radius: 6px; background: #fff; color: #26364c; font: inherit; font-size: .95rem; }
+.vc-bulk button { min-height: 30px; border: 0; padding: 0 2px; background: transparent; color: #2947bb; font: inherit; font-size: .82rem; font-weight: 550; text-decoration: underline; text-underline-offset: 3px; }
+.vc-options { min-height: 0; overflow-y: auto; overscroll-behavior: contain; border-top: 1px solid #e0e5ed; border-bottom: 1px solid #e0e5ed; }
+.vc-options > label { display: flex; align-items: center; gap: 10px; min-height: 42px; padding: 6px 2px; cursor: pointer; color: #344056; font-size: .91rem; }
+.vc-options label small { display: block; padding-top: 2px; font-size: .76rem; color: var(--vc-muted); line-height: 1.35; }
+.vc-options > label + label { border-top: 1px solid #eff2f6; }
+.vc-options input { flex: 0 0 auto; width: 16px; height: 16px; accent-color: #304fdf; }
+.vc-options > p, .vc-dialog footer > span { color: #536176; font-size: .83rem; }
+.vc-dialog footer button { min-height: 40px; border: 0; border-radius: 6px; padding: 6px 14px; background: #304fdf; color: #fff; font: inherit; font-size: .9rem; font-weight: 570; }
+.vc-dialog footer button:disabled { opacity: .5; }
+@media (max-width: 640px) {
+  .vc-head { padding-top: 12px; padding-bottom: 9px; }
+  .vc-controls { padding-bottom: 12px; gap: 8px; }
+  .vc-variants { gap: 4px; }
+  .vc-variants button, .vc-metric-button, .vc-close, .vc-options label, .vc-dialog footer button { min-height: 44px; }
+  .vc-variants button { padding-inline: 7px; min-width: 38px; }
+  .vc-matrix table { font-size: .84rem; }
+  .vc-matrix :is(td, th) { padding: 10px 9px; }
+  .vc-matrix th:first-child { width: 33%; }
+  .vc-matrix th small, .vc-coverage, .vc-difference { font-size: .73rem; }
+  .vc-matrix .vc-numbers { gap: 2px 6px; }
+  .vc-matrix .vc-numbers strong { font-size: .92rem; }
+  .vc-track { margin-top: 5px; }
+  .vc-many table, .vc-many thead, .vc-many tbody { display: block; }
+  .vc-many tr { display: grid; grid-template-columns: repeat(var(--vc-count), minmax(0,1fr)); }
+  .vc-many thead th:first-child { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; white-space: nowrap; padding: 0; }
+  .vc-many tbody th:first-child { grid-column: 1/-1; width: auto; padding-bottom: 4px; }
+  .vc-many tbody th small { display: inline; margin-left: 6px; }
+  .vc-matrix tbody th .vc-definition { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; white-space: nowrap; }
+  .vc-many tbody td { border: 0; padding-top: 4px; background: transparent; }
+  .vc-many .vc-arm { gap: 4px; }
+  .vc-many .vc-arm i { width: 5px; height: 5px; flex-basis: 5px; }
+  .vc-dialog { width: min(405px, calc(100vw - 16px)); }
+  .vc-dialog-body { padding: 14px; gap: 8px; }
+  .vc-dialog input[type="search"] { font-size: 1rem; }
+}

@@ -232,3 +232,9 @@ analytics/
 ├── deploy.sh · ecosystem.config.cjs · nginx-analytics.conf · Dockerfile · docker-compose.yml
 └── README.md · APIs.md · DEPLOYMENT.md · facebook.md
 ```
+
+## Local design preview
+
+Run `npm run dev:design` from this checkout and open [the design preview](http://127.0.0.1:5428/). It serves the current frontend with 65 days of synthetic activity and local sign-in fixtures. Preview preferences last until the server stops. Add `?role=viewer` to test viewer access or `?auth=signedout` to see the sign-in screen.
+
+For LAN testing, set `DESIGN_PREVIEW_LAN_IP` to the Mac’s current network IPv4 address when starting `npm run dev:design`. Open that IP on port 5428 from another device on the same network.
