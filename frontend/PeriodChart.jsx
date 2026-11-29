@@ -54,6 +54,12 @@ function makeSeries(days, key, x, y, baseline) {
   days.forEach((day, i) => {
     if (i && day.time - days[i - 1].time > DAY) finishRun();
     if (!Number.isFinite(day[key])) { finishRun(); return; }
+    // Keep an in-progress day's total visible without drawing an apparent full-day rise or fall.
+    if (key === "value" && day.isToday) {
+      finishRun();
+      dots.push({ x: x(day.time), y: y(day[key]) });
+      return;
+    }
     run.push({ x: x(day.time), y: y(day[key]) });
   });
   finishRun();
@@ -124,6 +130,7 @@ export default function PeriodChart({ days, selectedDate, onSelect, formatValue,
   const tipLeft = Math.max(6, Math.min(width - tipWidth - 6, activeX < width / 2 ? activeX + 11 : activeX - tipWidth - 11));
   const valueText = value => Number.isFinite(value) ? formatValue(value) : "No data";
   const priorText = priorDateText(active.priorDate);
+  const activeDateText = fullDate.format(active.time) + (active.isToday && active.value != null ? " · Today so far · PT" : "");
 
   function pointerIndex(event) {
     const box = event.currentTarget.getBoundingClientRect();
@@ -147,7 +154,7 @@ export default function PeriodChart({ days, selectedDate, onSelect, formatValue,
   return (
     <div ref={wrapper} className="period-chart" role="slider" tabIndex={0}
       aria-label={label + " by day"} aria-valuemin={1} aria-valuemax={points.length} aria-valuenow={index + 1}
-      aria-valuetext={fullDate.format(active.time) + ", " + valueText(active.value) + (compare && priorText ? ". Previous period " + priorText + ", " + valueText(active.priorValue) : "")}
+      aria-valuetext={activeDateText + ", " + valueText(active.value) + (compare && priorText ? ". Previous period " + priorText + ", " + valueText(active.priorValue) : "")}
       onKeyDown={useKey}
       onFocus={event => { if (event.currentTarget.matches(":focus-visible")) setInspecting(true); }}
       onBlur={() => { setHoveredDate(null); setInspecting(false); }}
@@ -186,8 +193,8 @@ export default function PeriodChart({ days, selectedDate, onSelect, formatValue,
           textAnchor={times.length === 1 ? "middle" : i === 0 ? "start" : i === times.length - 1 ? "end" : "middle"}>{timeFormat.format(time)}</text>)}
       </svg>
       {showTooltip && <div className="pc-tip" aria-hidden="true" style={{ left: tipLeft, width: tipWidth }}>
-        <div><span className="pc-tip-series">{fullDate.format(active.time)}</span><strong>{valueText(active.value)}</strong></div>
-        {compare && <div><span className="pc-tip-series pc-tip-prior">{priorText || "Previous period"}</span><strong>{valueText(active.priorValue)}</strong></div>}
+        <div><span className="pc-tip-series">{activeDateText}</span><strong>{valueText(active.value)}</strong></div>
+        {compare && priorText && <div><span className="pc-tip-series pc-tip-prior">{priorText}</span><strong>{valueText(active.priorValue)}</strong></div>}
       </div>}
     </div>
   );

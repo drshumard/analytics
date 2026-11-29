@@ -1,4 +1,5 @@
 import { DAY, dayTime } from "./reporting-period.js";
+import { TRACKED_VISITORS, trafficMetricLabel } from "./traffic-metrics.js";
 
 const pacific = new Intl.DateTimeFormat("en-US", {
   timeZone: "America/Los_Angeles", year: "numeric", month: "2-digit", day: "2-digit",
@@ -45,6 +46,7 @@ function comparisonWindow(rows, period, selectedDates, testStart) {
   }
   return {
     dates: [...dates].sort((a, b) => a[0] - b[0]),
+    includesToday: dates.has(period.today),
     expectedDays,
     excludedBeforeStart: (picks.size || period.length) - expectedDays,
     testStartLabel: cutoff === null ? null : cutoffLabel.format(cutoff),
@@ -62,9 +64,24 @@ function hasThirdAssignment(row) {
 }
 
 const rates = [
-  { id: "registration-rate", label: "Registration rate", numerator: "registrations", denominator: "reg_page_visits", description: "Registrations divided by tracked registration-page visitors, summed over the same days." },
-  { id: "attendance-rate", label: "Attendance rate", numerator: "attended", denominator: "registrations", description: "Attendances divided by registrations." },
-  { id: "purchase-rate", label: "Purchase rate", numerator: "total_purchases", denominator: "registrations", description: "Purchases divided by registrations." },
+  {
+    id: "registration-rate", label: "Registration rate",
+    numerator: "registrations", denominator: "reg_page_visits",
+    basis: "Registrations / tracked visitors", zeroBase: "No tracked visitors",
+    description: "Registrations divided by tracked registration-page visitors on the same days. Each visitor counts once per Pacific day.",
+  },
+  {
+    id: "attendance-rate", label: "Attendance rate",
+    numerator: "attended", denominator: "registrations",
+    basis: "Attendances / registrations", zeroBase: "No registrations",
+    description: "Attendances divided by registrations on the same days.",
+  },
+  {
+    id: "purchase-rate", label: "Purchase rate",
+    numerator: "total_purchases", denominator: "registrations",
+    basis: "Purchases / registrations", zeroBase: "No registrations",
+    description: "Purchases divided by registrations on the same days.",
+  },
 ];
 const defaultOrder = ["registrations", "registration-rate", "attended", "total_purchases", "purchase-rate"];
 
@@ -74,7 +91,7 @@ function metricDefinitions(baseMetrics, cards, customs) {
     const key = canonical(item.key);
     if (!base.has(key)) base.set(key, { label: item.label, format: item.defaultFormat || "number" });
   }
-  base.set("reg_page_visits", { label: "Registration-page visitors", format: "number" });
+  base.set("reg_page_visits", { label: TRACKED_VISITORS, format: "number" });
   const customByKey = new Map(customs.map(item => ["cm:" + item.id, item]));
   const metrics = new Map();
   function add(key, agg, label, format) {
@@ -83,8 +100,7 @@ function metricDefinitions(baseMetrics, cards, customs) {
     if (!custom && !base.has(key)) return;
     const id = agg === "avg" ? key + ":avg" : key;
     if (metrics.has(id)) return;
-    if (key === "fb_link_clicks") label = "Ad link clicks";
-    metrics.set(id, { id, key, label, format: custom?.format === "percent" ? "percent" : format, agg, custom });
+    metrics.set(id, { id, key, label: trafficMetricLabel(key, label), format: custom?.format === "percent" ? "percent" : format, agg, custom });
   }
   for (const card of cards) add(card.key, card.agg === "avg" ? "avg" : "total", card.label, card.format);
   for (const [key, item] of base) add(key, "total", item.label, item.format);
@@ -163,7 +179,12 @@ function aggregate(metric, observations) {
     if (metric.agg === "ratio") value = denominator > 0 ? sum / denominator * 100 : null;
     else value = metric.agg === "avg" ? sum / dates.length : sum;
   }
-  return { value, days: dates.length, coverageKey: dates.join(",") };
+  const cell = { value, days: dates.length, coverageKey: dates.join(",") };
+  if (metric.agg === "ratio" && dates.length) {
+    cell.numerator = sum;
+    cell.denominator = denominator;
+  }
+  return cell;
 }
 
 export function buildVariantComparison({ rows, period, selectedDates = [], testStart = null, cards = [], baseMetrics, customs = [], evaluateCustoms }) {
@@ -183,7 +204,7 @@ export function buildVariantComparison({ rows, period, selectedDates = [], testS
   }
   const metrics = definitions.map(metric => ({
     id: metric.id, label: metric.label, format: metric.format, agg: metric.agg,
-    defaultVisible: metric.defaultVisible, description: metric.description,
+    defaultVisible: metric.defaultVisible, description: metric.description, basis: metric.basis, zeroBase: metric.zeroBase,
     values: Object.fromEntries(variants.map(({ id }) => [id, aggregate(metric, observations.get(id))])),
   }));
   return { ...scope, variants, metrics };

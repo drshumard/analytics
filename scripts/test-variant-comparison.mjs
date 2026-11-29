@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { buildVariantComparison } from "../frontend/variant-comparison-data.js";
+import { AD_LINK_CLICKS, TRACKED_VISITORS, trafficMetricLabel } from "../frontend/traffic-metrics.js";
 import { reportingWindow } from "../frontend/reporting-period.js";
 
 const dates = ["11/01/2026", "11/02/2026", "11/03/2026"];
@@ -15,6 +16,12 @@ function compare(rows, options = {}) {
 }
 const metric = (report, id) => report.metrics.find(item => item.id === id);
 
+test("updates legacy traffic labels without renaming a custom card", () => {
+  assert.equal(trafficMetricLabel("fb_link_clicks", "Reg. Page Visits"), AD_LINK_CLICKS);
+  assert.equal(trafficMetricLabel("reg_page_visits", "Page Views"), TRACKED_VISITORS);
+  assert.equal(trafficMetricLabel("fb_link_clicks", "Campaign traffic"), "Campaign traffic");
+});
+
 test("uses measured variant cells, weighted period rates, and equivalent purchase aliases", () => {
   const report = compare([
     { date: dates[0], registrations: 500, variants: { A: { registrations: 1, purchases: 1, fb_spend: 0, reg_page_visits: 10 }, B: { registrations: 0, purchases: 0 } } },
@@ -28,9 +35,15 @@ test("uses measured variant cells, weighted period rates, and equivalent purchas
   assert.equal(metric(report, "registrations").values.undetected.value, null);
   assert.equal(report.metrics.filter(m => m.id === "total_purchases").length, 1);
   assert.equal(metric(report, "purchase-rate").values.A.value, 10);
+  assert.equal(metric(report, "purchase-rate").values.A.numerator, 10);
+  assert.equal(metric(report, "purchase-rate").values.A.denominator, 100);
   assert.equal(metric(report, "purchase-rate").values.B.value, null);
+  assert.equal(metric(report, "purchase-rate").values.B.denominator, 0);
+  assert.equal(metric(report, "purchase-rate").values.undetected.denominator, undefined);
   assert.equal(metric(report, "registration-rate").values.A.value, 10);
   assert.equal(metric(report, "registration-rate").values.A.days, 1);
+  assert.equal(metric(report, "registration-rate").values.A.numerator, 1);
+  assert.equal(metric(report, "registration-rate").values.A.denominator, 10);
   assert.equal(metric(report, "fb_spend").values.A.value, 0);
   assert.equal(metric(report, "fb_spend").values.B.value, null);
 });

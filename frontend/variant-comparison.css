@@ -44,7 +44,8 @@
 .vc-baseline-picker svg { flex: 0 0 auto; color: #3d53a0; }
 .vc-baseline-picker:has(select:focus-visible) { outline: 2px solid #304fdf; outline-offset: 2px; border-radius: 2px; }
 .vc-matrix thead th:has(.vc-baseline-picker) { padding-block: 5px; }
-.vc-matrix th small, .vc-coverage { display: block; margin: 3px 0 0; color: var(--vc-muted); font-size: .755rem; line-height: 1.4; font-weight: 450; }
+.vc-matrix th small, .vc-coverage, .vc-basis { display: block; margin: 3px 0 0; color: var(--vc-muted); font-size: .755rem; line-height: 1.4; font-weight: 450; }
+.vc-basis { font-variant-numeric: tabular-nums; }
 .vc-matrix tbody th small { max-width: 35ch; }
 .vc-metric-name { color: #2c384b; font-weight: 600; }
 .vc-numbers { display: flex; align-items: baseline; flex-wrap: wrap; gap: 2px 9px; font-variant-numeric: tabular-nums; }
@@ -90,7 +91,6 @@
   .vc-many thead th:first-child { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; white-space: nowrap; padding: 0; }
   .vc-many tbody th:first-child { grid-column: 1/-1; width: auto; padding-bottom: 4px; }
   .vc-many tbody th small { display: inline; margin-left: 6px; }
-  .vc-matrix tbody th .vc-definition { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; white-space: nowrap; }
   .vc-many tbody td { border: 0; padding-top: 4px; background: transparent; }
   .vc-many .vc-arm { gap: 4px; }
   .vc-many .vc-arm i { width: 5px; height: 5px; flex-basis: 5px; }

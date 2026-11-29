@@ -21,21 +21,23 @@ Per funnel it provides:
   metrics (formula columns), saved column sets ("lenses"), A/B splits and
   an admin day editor. A full-width top bar links Performance, People, Reports
   and Tools, with a single navigation menu on small screens.
-  Performance opens to Daily records. Analysis starts with the last 30 Pacific calendar days. Its chart compares a
-  configured metric with the preceding window of the same length. Percentage
-  changes require complete coverage for both periods and a nonzero prior value.
-  The day inspector opens the underlying record. The funnel breakdown shows
-  recorded event volume by stage.
-  Daily records provides paginated list and board views, a calendar filter for a single day or an inclusive date range,
-  and a detail dialog. Mobile lists fit complete date rows to the available screen height and group metrics
-  to fit the width. Above the grid, date controls page through the records or jump directly to a range. Below it,
-  centered arrows, swipes and a metric picker change columns while keeping the same days
-  in view. On phones, tapping a row opens its details. Select mode lets people tap several
-  rows and analyze the chosen days together. Choosing a new reporting period restores the calendar
-  comparison. For split-enabled funnels, Analysis also compares multiple variants
-  and metrics side by side. The comparison uses the active period or selected days,
-  per-variant event counts, and the test start date. Rate rows use ratios of totals.
-  Differences require matching dates, and partial coverage is shown per cell.
+  Performance opens to all available daily records. Analysis initially covers the last 30
+  Pacific calendar days. Choosing a period in either view applies it to both. Selecting
+  individual days overrides the calendar for analysis until cleared.
+  Mobile lists and boards scroll through dates. The calendar can jump to a record among its
+  neighbours or filter to a day or range. Swiping across metrics keeps the same dates in
+  place. The bottom controls switch between metric navigation and day selection.
+  Desktop lists and boards paginate.
+  The Analysis chart shows the active metric's reporting cutoff. Today's values are
+  marked as partial. Percentage changes require two complete, equally long historical
+  periods and a nonzero prior value. The day inspector opens a full record over the chart
+  with the inspected metric first. Closing it returns to the selected chart point.
+  The funnel breakdown shows recorded event volume by stage.
+  Split-enabled funnels also compare variants for the active period or selected days,
+  subject to the test start date. Rate cells display their summed numerator and
+  denominator. Registration rate uses tracked registration-page visitors. Meta ad
+  link clicks are a separate measure. Differences require matching dates, and
+  partial coverage is shown per cell.
 - **AI Insights chat** — a Claude-powered analyst with ~15 tools over the funnel's
   data (metrics, rollups, journeys, segments, live Facebook Ads API, GHL pipelines
   for the main funnel), with per-user durable memory.
@@ -379,7 +381,7 @@ counters + refinalize + cache), `set_metric_override`, `link_identity`,
 | `frontend/App.jsx` (~5.6k) | the whole dashboard: config (`applyFunnelColumns` ~line 280-360), api client (~60-260), auth screens + recovery (~1490-1700), main dashboard component, admin modals (NewFunnel/Columns/FunnelAccess/ResetLink ~2700-3100), day editor, CRM, insights chat UI |
 | `frontend/PerformanceSummary.jsx` | Metric selection, connected day inspector and period comparison. `PeriodChart.jsx` renders the series, `FunnelBreakdown.jsx` shows the event stages and `reporting-period.js` aligns calendar dates. |
 | `frontend/VariantComparison.jsx` | Multi-metric variant matrix, baseline selection and metric chooser. `variant-comparison-data.js` builds attributable values and reporting coverage. |
-| `frontend/DailyRecords.jsx` | Paginated list and board, record selection and daily detail dialog. |
+| `frontend/DailyRecords.jsx` | Daily list and board, mobile metric navigation and record selection. `RecordDatePicker.jsx` handles the record calendar and `RecordDetails.jsx` supplies the shared detail dialog. |
 | `fb-sync.js` | Graph insights fetch + per-schema write |
 | `tracking/shumard.js` | first-party tracker (main site) |
 | `hyros.js` | legacy import tooling |

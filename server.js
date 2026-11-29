@@ -5714,7 +5714,8 @@ app.post('/api/insights/chat', dashboardLimiter, requireAuth, async (req, res) =
 5. Replays — people who watched the replay
 6. Viewed CTA — people who saw the call to action
 7. Clicked CTA — people who clicked the call to action` : eventTypes(funnel).map((e, i) => `${i + 3}. ${e.display_label} (${e.column_name}) — "${e.column_name}" events sent by this funnel's webhooks`).join('\n');
-        const keyMetricsList = standardFunnel ? `- Landing Page Conversion Rate = registrations / fb_link_clicks × 100
+        const keyMetricsList = standardFunnel ? `- Registrations per ad link click (landing_cvr) = registrations / fb_link_clicks × 100
+- Dashboard registration rate = registrations / tracked registration-page visitors (reg_page_visits) × 100, using days with both counts.
 - Cost per Registration         = fb_spend / registrations
 - Attendance Rate               = attended / registrations × 100
 - CTA View Rate                 = viewedcta / (attended + replays) × 100
@@ -5760,7 +5761,7 @@ TODAY'S DATE: ${today} (Los Angeles timezone)
 
 THE FUNNEL STAGES (in order):
 1. FB Spend — daily Facebook ad budget
-2. Total Registration Page Visited (fb_link_clicks) — people who clicked the ad link to the registration page
+2. Ad link clicks (fb_link_clicks) — link clicks reported by Meta. Tracked registration-page visitors (reg_page_visits) count people who loaded a configured registration page, once per Pacific day.
 ${stagesList}
 ${eventCols(funnel).length + 3}. Purchases — broken down by source:
 ${purchaseSources(funnel).map(s => s.column_name === 'purchases_postwebinar'

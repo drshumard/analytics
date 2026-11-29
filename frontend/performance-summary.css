@@ -69,7 +69,7 @@
 }
 .trend-heading {
   display: grid; grid-template-columns: minmax(0, 1fr) auto;
-  grid-template-areas: "choose compare" "total total" "legend legend";
+  grid-template-areas: "choose compare" "total total" "freshness freshness" "legend legend";
   align-items: center; row-gap: 3px; column-gap: 8px;
   padding: 12px var(--trend-padding) 0;
 }
@@ -94,6 +94,7 @@
   letter-spacing: -.06em; font-variant-numeric: tabular-nums; overflow-wrap: anywhere;
 }
 .trend-change, .trend-coverage { color: #54647b; font-size: .765rem; line-height: 1.35; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.trend-freshness { grid-area: freshness; margin: 3px 0 0; color: #54647b; font-size: .79rem; line-height: 1.4; }
 .trend-change b { color: #394b6a; font-weight: 620; }
 .trend-compare {
   grid-area: compare; justify-self: end; display: inline-flex; position: relative; align-items: center; gap: 6px;
@@ -115,8 +116,9 @@
 .trend-plot { padding: 0 var(--trend-padding) 12px; }
 @container trend (min-width: 665px) {
   .trend-heading.has-strip {
-    grid-template-areas: "metrics metrics" "legend compare"; padding: 0; row-gap: 4px;
+    grid-template-areas: "metrics metrics" "freshness freshness" "legend compare"; padding: 0; row-gap: 4px;
   }
+  .has-strip .trend-freshness { margin: 9px var(--trend-padding) 0; }
   .has-strip :is(.trend-choose, .trend-total) { display: none; }
   .has-strip .trend-strip {
     grid-area: metrics; display: grid; grid-template-columns: repeat(var(--metric-count), minmax(0,1fr));

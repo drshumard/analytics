@@ -63,6 +63,8 @@
 .record-date-cancel { background: #fff; color: #3d4a60; border: 1px solid #d4dbe5; }
 .record-date-apply { background: #304fdf; color: #fff; border: 1px solid #304fdf; }
 .record-date-apply:hover { background: #263fbd; }
+.record-date-footer.has-jump { display: grid; grid-template-columns: 1fr 1fr; }
+.record-date-footer.has-jump > span { grid-column: 1 / -1; margin-bottom: 2px; }
 @media (max-width: 768px) {
   .record-date-trigger { width: 100%; min-height: 44px; padding-inline: 10px; }
 }

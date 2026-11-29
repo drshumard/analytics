@@ -83,7 +83,7 @@ function ComparisonRow({ metric, variants, expectedDays }) {
   return <tr>
     <th scope="row">
       <span className="vc-metric-name">{metric.label}</span>
-      {metric.description && <small className="vc-definition">{metric.description}</small>}
+      {metric.basis && <small>{metric.basis}</small>}
       {metric.agg === "avg" && <small>Daily average</small>}
     </th>
     {variants.map((variant, index) => {
@@ -91,11 +91,12 @@ function ComparisonRow({ metric, variants, expectedDays }) {
       const value = cell?.value;
       const delta = index ? difference(cell, baseline, metric.format) : null;
       const partial = cell?.days > 0 && cell.days < expectedDays;
-      const unavailable = metric.agg === "ratio" && cell?.days > 0 ? "No denominator" : "No data";
+      const unavailable = metric.agg === "ratio" && cell?.days ? metric.zeroBase : "No data";
       return <td key={variant.id} style={{ "--vc-color": variantColors[variant.id] }}>
         <div className="vc-numbers"><strong>{formatValue(value, metric.format)}</strong>{!Number.isFinite(value) && <span className="vc-difference">{unavailable}</span>}
           {delta && <span className="vc-difference">{delta}</span>}</div>
-        {max > 0 && <div className="vc-track" aria-hidden="true"><i style={{ width: (value / max * 100) + "%" }} /></div>}
+        {metric.basis && cell?.days > 0 && <small className="vc-basis">{number.format(cell.numerator)} / {number.format(cell.denominator)}</small>}
+        {!metric.basis && max > 0 && <div className="vc-track" aria-hidden="true"><i style={{ width: (value / max * 100) + "%" }} /></div>}
         {partial && <small className="vc-coverage">{cell.days}/{expectedDays} days</small>}
       </td>;
     })}
@@ -129,7 +130,7 @@ export default function VariantComparison({ data }) {
 
   return <section className="vc-panel" aria-labelledby={heading}>
     <header className="vc-head">
-      <div><h2 id={heading}>Variant comparison</h2><p>{cohort}{excludedBeforeStart > 0 && testStartLabel && " · Test started " + testStartLabel}</p></div>
+      <div><h2 id={heading}>Variant comparison</h2><p>{cohort}{data.includesToday && " · Includes today so far · PT"}{excludedBeforeStart > 0 && testStartLabel && " · Test started " + testStartLabel}</p></div>
       {metrics.length > 0 && <MetricPicker metrics={metrics} selected={shown.map(m => m.id)} onApply={setMetricSelection} />}
     </header>
     {variants.length > 0 && <div className="vc-controls">

@@ -31,16 +31,20 @@ function Glyph({ path, size = 16 }) {
     fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><path d={path} /></svg>;
 }
 
-export default function RecordDatePicker({ range, onChange, today, firstDate, lastDate }) {
+export default function RecordDatePicker({ range, filter, onChange, onJump, today, records }) {
   const [open, setOpen] = useState(false);
   const [draft, setDraft] = useState(null);
+  const [draftFilter, setDraftFilter] = useState(filter);
   const trigger = useRef(null);
   const dialog = useRef(null);
   const title = useRef(null);
   const id = useId();
   const currentDay = dayTime(today);
-  const latest = lastDate ? dayTime(lastDate) : currentDay;
-  const earliest = firstDate ? dayTime(firstDate) : null;
+  const latest = records.length ? dayTime(records[0].date) : currentDay;
+  const earliest = records.length ? dayTime(records.at(-1).date) : null;
+  const singleDay = draftFilter === "custom" && draft && (draft.end == null || draft.start === draft.end);
+  const jumpRow = open && onJump && singleDay ? records.find(row => dayTime(row.date) === draft.start) : null;
+  const outsideRange = jumpRow && range && (draft.start < range.start || draft.start > range.end);
   const lastMonth = monthNumber(pickerDate(Math.max(latest, currentDay)));
   const firstMonth = earliest == null ? lastMonth - 11 : monthNumber(pickerDate(earliest));
 
@@ -75,12 +79,13 @@ export default function RecordDatePicker({ range, onChange, today, firstDate, la
 
   function openPicker() {
     setDraft(range);
+    setDraftFilter(filter);
     setOpen(true);
   }
 
   function apply() {
-    const applied = draft && { start: draft.start, end: draft.end ?? draft.start };
-    onChange(applied);
+    const selectedRange = draft && [pickerDate(draft.start), pickerDate(draft.end ?? draft.start)];
+    onChange(draftFilter, draftFilter === "custom" ? selectedRange : undefined);
     dialog.current.close();
   }
 
@@ -91,7 +96,11 @@ export default function RecordDatePicker({ range, onChange, today, firstDate, la
       <span>{labelFor(range)}</span><Glyph size={14} path="m6 9 6 6 6-6" />
     </button>
     {open && <dialog ref={dialog} id={id} className="record-date-dialog" aria-labelledby={id + "-heading"}
-      onClose={() => { setOpen(false); trigger.current?.focus({ preventScroll: true }); }}
+      onClose={event => {
+        setOpen(false);
+        if (event.currentTarget.returnValue === "jump" && jumpRow) onJump(jumpRow, outsideRange);
+        else trigger.current?.focus({ preventScroll: true });
+      }}
       onClick={event => {
         if (event.target !== dialog.current) return;
         const box = dialog.current.getBoundingClientRect();
@@ -99,22 +108,28 @@ export default function RecordDatePicker({ range, onChange, today, firstDate, la
       }}>
       <div className="record-date-body">
         <header className="record-date-heading">
-          <div><h2 id={id + "-heading"} tabIndex={-1} ref={title}>Record dates</h2><p>Pick one day, or two dates for a range.</p></div>
+          <div><h2 id={id + "-heading"} tabIndex={-1} ref={title}>Record dates</h2><p>{onJump ? "Jump to a day, or pick two dates to filter the records." : "Pick one day, or two dates for a range."}</p></div>
           <button type="button" className="record-date-icon" aria-label="Close date picker" onClick={() => dialog.current.close()}><Glyph path="m6 6 12 12M18 6 6 18" /></button>
         </header>
         <div className="record-date-presets" role="group" aria-label="Date shortcuts">
           {quickRanges.map(({ days, label }) => {
             const start = currentDay - (days - 1) * DAY;
-            const active = days ? draft?.start === start && draft.end === currentDay : !draft;
-            return <button key={label} type="button" aria-pressed={active}
-              onClick={() => setDraft(days ? { start, end: currentDay } : null)}>{label}</button>;
+            const preset = days ? String(days) : "all";
+            return <button key={label} type="button" aria-pressed={draftFilter === preset}
+              onClick={() => {
+                setDraftFilter(preset);
+                setDraft(days ? { start, end: currentDay } : null);
+              }}>{label}</button>;
           })}
         </div>
         <DatePicker inline selectsRange swapRange allowSameDay calendarStartDay={1}
           startDate={pickerDate(draft?.start)} endDate={pickerDate(draft?.end)}
           selected={pickerDate(draft?.start)} openToDate={pickerDate(Math.max(earliest ?? -Infinity, draft?.start ?? latest))}
           minDate={pickerDate(earliest)} maxDate={pickerDate(Math.max(latest, currentDay))}
-          onChange={([start, end]) => setDraft(start ? { start: dayTime(start), end: end ? dayTime(end) : null } : null)}
+          onChange={([start, end]) => {
+            setDraftFilter(start ? "custom" : "all");
+            setDraft(start ? { start: dayTime(start), end: end ? dayTime(end) : null } : null);
+          }}
           formatWeekDay={name => name.slice(0, 2)}
           dayClassName={date => dayTime(date) === currentDay ? "record-date-today" : undefined}
           renderCustomHeader={({ date, changeMonth, changeYear, decreaseMonth, increaseMonth, prevMonthButtonDisabled, nextMonthButtonDisabled }) =>
@@ -135,10 +150,15 @@ export default function RecordDatePicker({ range, onChange, today, firstDate, la
               <button className="record-date-icon" type="button" aria-label="Previous month" disabled={prevMonthButtonDisabled} onClick={decreaseMonth}><Glyph path="m14.5 6-6 6 6 6" /></button>
               <button className="record-date-icon" type="button" aria-label="Next month" disabled={nextMonthButtonDisabled} onClick={increaseMonth}><Glyph path="m9.5 6 6 6-6 6" /></button>
             </div>} />
-        <footer className="record-date-footer">
+        <footer className={"record-date-footer" + (jumpRow ? " has-jump" : "")}>
           <span aria-live="polite">{labelFor(draft)}</span>
-          <button className="record-date-cancel" type="button" onClick={() => dialog.current.close()}>Cancel</button>
-          <button className="record-date-apply" type="button" onClick={apply}>Apply</button>
+          {jumpRow ? <>
+            <button className="record-date-cancel" type="button" onClick={apply}>Filter to day</button>
+            <button className="record-date-apply" type="button" onClick={() => dialog.current.close("jump")}>{outsideRange ? "Show in all dates" : "Jump to day"}</button>
+          </> : <>
+            <button className="record-date-cancel" type="button" onClick={() => dialog.current.close()}>Cancel</button>
+            <button className="record-date-apply" type="button" onClick={apply}>Apply</button>
+          </>}
         </footer>
       </div>
     </dialog>}

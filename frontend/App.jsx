@@ -3,16 +3,18 @@
 // Connects to Express API. No window.storage.
 // ============================================================================
 
-import { useState, useEffect, useCallback, useMemo, useRef } from "react";
+import { useState, useEffect, useLayoutEffect, useCallback, useMemo, useRef } from "react";
 import PerformanceSummary from "./PerformanceSummary.jsx";
 import VariantComparison from "./VariantComparison.jsx";
 import { buildVariantComparison } from "./variant-comparison-data.js";
-import { dayTime, periodLabel, reportingDays, reportingWindow } from "./reporting-period.js";
+import { AD_LINK_CLICKS, TRACKED_VISITORS, trafficMetricLabel } from "./traffic-metrics.js";
+import { dayTime, periodLabel, reportingDays, reportingWindow, summarizeMetricDays } from "./reporting-period.js";
 import DatePicker from "react-datepicker";
 import "react-datepicker/dist/react-datepicker.css";
 import "./report-views.css";
 import "./workspace-shell.css";
 import DailyRecords from "./DailyRecords.jsx";
+import RecordDetails from "./RecordDetails.jsx";
 import RecordDatePicker from "./RecordDatePicker.jsx";
 import "./daily-performance.css";
 import "./report-navigation.css";
@@ -395,7 +397,7 @@ let FUNNEL_MILESTONES = true;
 const FUNNEL_META = {}; // funnel key → { label, has_fb, sources, events, webinar_milestones } from /api/me/funnels
 const MK_HEAD = ["fb_spend", "fb_link_clicks", "reg_page_visits"];
 const MILESTONE_COLS = ["stayed_45", "stayed_60", "stayed_80"];
-const STATIC_COL_LABELS = { fb_spend: "FB Spend", fb_link_clicks: "Total Reg. Page Visited", reg_page_visits: "Page Views", registrations: "Registrations", attended: "Attended", replays: "Replays", viewedcta: "Viewed CTA", clickedcta: "Clicked CTA", stayed_45: "45 min", stayed_60: "60 min", stayed_80: "80 min", total_purchases: "Total Purchases" };
+const STATIC_COL_LABELS = { fb_spend: "FB Spend", fb_link_clicks: AD_LINK_CLICKS, reg_page_visits: TRACKED_VISITORS, registrations: "Registrations", attended: "Attended", replays: "Replays", viewedcta: "Viewed CTA", clickedcta: "Clicked CTA", stayed_45: "45 min", stayed_60: "60 min", stayed_80: "80 min", total_purchases: "Total Purchases" };
 const MK = [];
 const COL_LABELS = {};
 function applyFunnelColumns(meta) {
@@ -421,7 +423,7 @@ const DEFAULT_HIDDEN = [];
 // Summary card defaults and metric options for the configurable summary strip
 const DEFAULT_SUMMARY_CARDS = [
   { label: "Total Spend", key: "fb_spend", agg: "total", format: "currency" },
-  { label: "Reg. Page Visits", key: "fb_link_clicks", agg: "total", format: "number" },
+  { label: AD_LINK_CLICKS, key: "fb_link_clicks", agg: "total", format: "number" },
   { label: "Registrations", key: "registrations", agg: "total", format: "number" },
   { label: "Purchases", key: "purchases", agg: "total", format: "number" },
   { label: "Total Replays", key: "replays", agg: "total", format: "number" },
@@ -429,7 +431,8 @@ const DEFAULT_SUMMARY_CARDS = [
 
 const summaryMetricOptions = () => [
   { key: "fb_spend", label: "FB Spend", defaultFormat: "currency" },
-  { key: "fb_link_clicks", label: "Reg. Page Visits", defaultFormat: "number" },
+  { key: "fb_link_clicks", label: AD_LINK_CLICKS, defaultFormat: "number" },
+  { key: "reg_page_visits", label: TRACKED_VISITORS, defaultFormat: "number" },
   ...FUNNEL_EVENTS.map(e => ({ key: e.column_name, label: e.display_label, defaultFormat: "number" })),
   { key: "purchases", label: "Total Purchases", defaultFormat: "number" },
   ...FUNNEL_SOURCES.map(s => ({ key: s.column_name, label: s.display_label, defaultFormat: "number" })),
@@ -506,6 +509,7 @@ const unavailableMetric = (
   </span>
 );
 const DATE_FILTER_OPTIONS = [
+  { value: "all", label: "All dates" },
   { value: "today", label: "Today" },
   { value: "yesterday", label: "Yesterday" },
   { value: "7", label: "Last 7 days" },
@@ -585,7 +589,9 @@ function GeistSelect({ value, options, onChange, ariaLabel, className = "", icon
   };
 
   return (
-    <div ref={rootRef} className={`geist-select${open ? " is-open" : ""}${className ? ` ${className}` : ""}`} onBlur={e => { if (e.relatedTarget && !rootRef.current?.contains(e.relatedTarget)) setOpen(false); }}>
+    <div ref={rootRef} className={`geist-select${open ? " is-open" : ""}${className ? ` ${className}` : ""}`} onBlur={event => {
+      if (focusLeftPicker(event)) setOpen(false);
+    }}>
       <button
         ref={triggerRef}
         type="button"
@@ -624,7 +630,14 @@ function GeistSelect({ value, options, onChange, ariaLabel, className = "", icon
   );
 }
 
-function GeistDateRangePicker({ filter, onFilterChange, range, onRangeChange, selectedDays = false }) {
+function focusLeftPicker(event) {
+  const next = event.relatedTarget;
+  // WebKit can focus the surrounding main on touch before delivering the option's click.
+  // Actual taps outside the picker also have their own pointerdown handler.
+  return next instanceof Element && !event.currentTarget.contains(next) && !next.contains(event.currentTarget);
+}
+
+function GeistDateRangePicker({ filter, onChange, range, selectedDays = false }) {
   const [open, setOpen] = useState(false);
   const [draftFilter, setDraftFilter] = useState(filter);
   const [draftRange, setDraftRange] = useState(range);
@@ -665,15 +678,14 @@ function GeistDateRangePicker({ filter, onFilterChange, range, onRangeChange, se
       setDraftFilter(option.value);
       return;
     }
-    onFilterChange(option.value);
+    onChange(option.value);
     setOpen(false);
     requestAnimationFrame(() => triggerRef.current?.focus());
   };
 
   const applyCustomRange = () => {
     if (!draftRange[0] || !draftRange[1]) return;
-    onRangeChange(draftRange);
-    onFilterChange("custom");
+    onChange("custom", draftRange);
     setOpen(false);
     requestAnimationFrame(() => triggerRef.current?.focus());
   };
@@ -682,8 +694,7 @@ function GeistDateRangePicker({ filter, onFilterChange, range, onRangeChange, se
   // A single clicked month (no end yet) means just that month.
   const applyMonthRange = () => {
     if (!draftRange[0]) return;
-    onRangeChange([startOfMonth(draftRange[0]), endOfMonth(draftRange[1] || draftRange[0])]);
-    onFilterChange("custom");
+    onChange("custom", [startOfMonth(draftRange[0]), endOfMonth(draftRange[1] || draftRange[0])]);
     setOpen(false);
     requestAnimationFrame(() => triggerRef.current?.focus());
   };
@@ -702,7 +713,9 @@ function GeistDateRangePicker({ filter, onFilterChange, range, onRangeChange, se
   })();
 
   return (
-    <div ref={rootRef} className={`geist-date-picker${open ? " is-open" : ""}${draftFilter === "custom" || draftFilter === "months" ? " shows-calendar" : ""}`} onBlur={e => { if (e.relatedTarget && !rootRef.current?.contains(e.relatedTarget)) setOpen(false); }}>
+    <div ref={rootRef} className={`geist-date-picker${open ? " is-open" : ""}${draftFilter === "custom" || draftFilter === "months" ? " shows-calendar" : ""}`} onBlur={event => {
+      if (focusLeftPicker(event)) setOpen(false);
+    }}>
       <button
         ref={triggerRef}
         type="button"
@@ -1025,21 +1038,17 @@ export default function App() {
   const [view, setView] = useState("dash");
   const previousView = useRef(view);
   const [viewMode, setViewMode] = useState("list");
-  const [dateFilter, setDateFilter] = useState("30");
+  const [reportScope, setReportScope] = useState(null);
   const [reportTab, setReportTab] = useState("records");
   const [analysisMode, setAnalysisMode] = useState("trends");
-  const [recordToOpen, setRecordToOpen] = useState(null);
+  const [analysisRecord, setAnalysisRecord] = useState(null);
   const analysisTabRef = useRef(null);
-  useEffect(() => {
-    if (reportTab === "records") setRecordToOpen(null);
-  }, [reportTab]);
-  const [dateRange, setDateRange] = useState([null, null]);
+  const reportScroll = useRef({ records: 0, analysis: 0 });
   const [toast, setToast] = useState(null);
   const [editCM, setEditCM] = useState(null);
   const [delConfirm, setDelConfirm] = useState(null);
   const [delCM, setDelCM] = useState(null);
   const [editRow, setEditRow] = useState(null);
-  const [recordDateRange, setRecordDateRange] = useState(null);
   const [activityResult, setActivityResult] = useState(null);
   const [evFilter, setEvFilter] = useState("");
   const activityConfig = FUNNEL_META[activeFunnel];
@@ -1309,7 +1318,9 @@ export default function App() {
         if (data.preferences?.default_lens_id) setActiveLensId(data.preferences.default_lens_id);
         if (data.preferences?.col_order) setColOrder(data.preferences.col_order);
         else if (data.default_col_order) setColOrder(data.default_col_order);
-        if (data.preferences?.summary_cards) setSummaryCards(data.preferences.summary_cards);
+        if (Array.isArray(data.preferences?.summary_cards)) {
+          setSummaryCards(data.preferences.summary_cards.map(card => ({ ...card, label: trafficMetricLabel(card.key, card.label) })));
+        }
       } else {
         setUserRole("viewer");
       }
@@ -1510,7 +1521,9 @@ export default function App() {
   const funnelMountedRef = useRef(false);
   useEffect(() => {
     if (!funnelMountedRef.current) { funnelMountedRef.current = true; return; }
-    setRecordDateRange(null);
+    setReportScope(null);
+    setAnalysisRecord(null);
+    reportScroll.current = { records: 0, analysis: 0 };
     setVariantFilter("all");
     setAnalysisMode("trends");
     setReportTab("records");
@@ -1628,6 +1641,12 @@ export default function App() {
     ? metrics
     : metrics.map(m => (m.variants && m.variants[variantFilter]) ? { ...m, ...m.variants[variantFilter] } : m);
 
+  const today = getLADate();
+  // The opening views have their own defaults until someone chooses a period.
+  const dateFilter = reportScope?.filter ?? "30";
+  const dateRange = reportScope?.range ?? [null, null];
+  const reportPeriod = reportingWindow(dateFilter, dateRange, today, metrics);
+  const recordDateRange = reportScope && dateFilter !== "all" ? reportPeriod : null;
   const tableRows = recordDateRange ? viewMetrics.filter(row => {
     const time = dayTime(row.date);
     return time >= recordDateRange.start && time <= recordDateRange.end;
@@ -1635,7 +1654,6 @@ export default function App() {
   // The spend boundary belongs to the full variant history.
   const spendStart = inVariantView ? [...viewMetrics].reverse().find(r => r.fb_spend != null)?.date : null;
 
-  const reportPeriod = reportingWindow(dateFilter, dateRange, getLADate());
   const showingComparison = view === "dash" && reportTab === "analysis" && comparingVariants;
   const showingTrends = view === "dash" && reportTab === "analysis" && !comparingVariants;
   const comparisonData = useMemo(() => showingComparison ? buildVariantComparison({
@@ -1669,11 +1687,31 @@ export default function App() {
     selectionAnchorRef.current = null;
   }, []);
 
-  function changeRecordDateRange(next) {
-    if (recordDateRange?.start === next?.start && recordDateRange?.end === next?.end) return;
-    setRecordDateRange(next);
+  function changeReportScope(filter, range) {
+    setReportScope({ filter, range });
     clearSelection();
+    reportScroll.current = { records: 0, analysis: 0 };
   }
+
+  function changeReportTab(next, fromSelection = false) {
+    if (next === reportTab) return;
+    reportScroll.current[reportTab] = window.scrollY;
+    if (fromSelection) reportScroll.current.analysis = 0;
+    setReportTab(next);
+  }
+
+  function jumpToRecord(row, outsideRange) {
+    if (outsideRange) changeReportScope("all");
+    requestAnimationFrame(() => {
+      const button = mainRef.current?.querySelector(`[data-record-date="${row.date}"]`);
+      button?.focus({ preventScroll: true });
+      button?.scrollIntoView({ block: "center" });
+    });
+  }
+
+  useLayoutEffect(() => {
+    window.scrollTo(0, reportScroll.current[reportTab]);
+  }, [reportTab]);
   useEffect(() => { clearSelection(); }, [activeFunnel, clearSelection]);
 
   const saveSummaryCards = async (cards) => {
@@ -1701,25 +1739,17 @@ export default function App() {
       return Number.isFinite(value) ? value : null;
     };
     const days = dayPairs.map(d => ({
-      time: d.time, date: d.date, priorDate: d.priorDate, available: !!d.row,
+      time: d.time, date: d.date, isToday: d.isToday, priorDate: d.priorDate, available: !!d.row,
       value: read(d.row), priorValue: read(d.priorRow),
     }));
-    const current = days.map(d => d.value).filter(v => v !== null);
-    const prior = days.map(d => d.priorValue).filter(v => v !== null);
-    const aggregate = numbers => numbers.length
-      ? numbers.reduce((a, b) => a + b, 0) / (card.agg === "avg" ? numbers.length : 1)
-      : null;
-    const total = aggregate(current), previous = aggregate(prior);
-    const expected = selectedDates.size || reportPeriod.length;
-    const complete = !selectedDates.size && current.length === expected && prior.length === expected;
-    const delta = complete && previous !== 0
-      ? Math.round(1000 * (total - previous) / Math.abs(previous)) / 10 : null;
+    const { total, previous, delta, coverage, comparisonNote } =
+      summarizeMetricDays(days, reportPeriod, selectedDates.size, card.agg, splitSpend);
     return {
       ...card, id: card.key + "-" + index, days, delta,
       value: total === null ? "—" : formatSummaryVal(total, card.format),
       priorTotal: previous === null ? "—" : formatSummaryVal(previous, card.format),
       priorLabel: periodLabel(reportPeriod.priorStart, reportPeriod.priorEnd),
-      coverage: current.length < expected ? `${current.length} of ${expected} days ${splitSpend ? "with split spend" : "reported"}` : "",
+      coverage, comparisonNote,
     };
   };
 
@@ -1898,7 +1928,12 @@ export default function App() {
   } else if (selectedDates.size) {
     displayedRange = `${selectedDates.size} selected ${selectedDates.size === 1 ? "day" : "days"}`;
   }
-  const periodPicker = <GeistDateRangePicker filter={dateFilter} selectedDays={selectedDates.size > 0} onFilterChange={value => { clearSelection(); setDateFilter(value); }} range={dateRange} onRangeChange={setDateRange} />;
+  const periodPicker = <GeistDateRangePicker filter={dateFilter} selectedDays={selectedDates.size > 0} range={dateRange} onChange={changeReportScope} />;
+  const recordActions = {
+    selectedDates, onSelect: toggleRowSelection, isAdmin, today, variant: variantFilter,
+    onEdit: row => { setEditRow(row); setView("entry"); }, onDelete: setDelConfirm,
+    onFinalize: finalizeDay, onRecalculate: recalcSpend,
+  };
   const newEntry = view === "dash" && isAdmin && (
     <button type="button" className="mast-primary" onClick={() => navigateTo("entry")}><I d="M12 5v14M5 12h14" size={15} /><span>New entry</span></button>
   );
@@ -1968,8 +2003,8 @@ export default function App() {
             <header className="report-mast">
               <h1 className="sr-only">Funnel performance</h1>
               <div className="report-pages" role="group" aria-label="Performance views">
-                <button type="button" aria-pressed={reportTab === "records"} onClick={() => setReportTab("records")}>Daily records</button>
-                <button type="button" ref={analysisTabRef} aria-pressed={reportTab === "analysis"} onClick={() => setReportTab("analysis")}>Analysis</button>
+                <button type="button" aria-pressed={reportTab === "records"} onClick={() => changeReportTab("records")}>Daily records</button>
+                <button type="button" ref={analysisTabRef} aria-pressed={reportTab === "analysis"} onClick={() => changeReportTab("analysis")}>Analysis</button>
               </div>
               <div className="report-scope" aria-live="polite">
                 {reportTab === "records" && <strong>{tableRows.length.toLocaleString()} {tableRows.length === 1 ? "record" : "records"}</strong>}
@@ -1996,18 +2031,24 @@ export default function App() {
                 rows={effectiveRows} events={FUNNEL_META[activeFunnel]?.events ?? FUNNEL_EVENTS}
                 period={reportPeriod} selection={selectedDates.size > 0} formatValue={formatSummaryVal}
                 onEdit={() => setSummaryEditorOpen(true)}
-                onOpenDay={date => { setRecordToOpen(viewMetrics.find(row => row.date === date)); setReportTab("records"); window.scrollTo(0, 0); }}
+                onOpenDay={(date, leadingMetric) => {
+                  const row = viewMetrics.find(item => item.date === date);
+                  if (row) setAnalysisRecord({ row, leadingMetric });
+                }}
               />
             </div>
 
+            {analysisRecord && <RecordDetails {...recordActions} row={analysisRecord.row}
+              columns={orderedCols.filter(column => !isHiddenInVariant(column))} getValues={recordValues}
+              leadingMetric={analysisRecord.leadingMetric} onClose={() => setAnalysisRecord(null)} />}
             {splitOn && <VariantComparison key={activeFunnel} data={comparisonData} />}
-            {reportTab === "records" && (
+            <div hidden={reportTab !== "records"}>
             <section className="daily-section" aria-labelledby="daily-section-title">
               <h2 id="daily-section-title" className="sr-only">Daily records</h2>
               <RecordToolbar compact={compactRecordTools} variant={variantFilter} lens={activeLens}
                 layout={<RecordLayout compact={compactRecordTools} mode={viewMode} onChange={setViewMode} />}
-                datePicker={<RecordDatePicker range={recordDateRange} onChange={changeRecordDateRange} today={getLADate()}
-                  firstDate={viewMetrics.at(-1)?.date} lastDate={viewMetrics[0]?.date} />}>
+                datePicker={<RecordDatePicker range={recordDateRange} filter={reportScope?.filter ?? "all"} onChange={changeReportScope}
+                  onJump={isMobile ? jumpToRecord : undefined} today={today} records={viewMetrics} />}>
                   {splitOn && (
                     <div className="daily-variants">
                       <span className="daily-filter-label">Variant</span>
@@ -2094,18 +2135,14 @@ export default function App() {
             {lensesLoaded && !visibleMetricColumns.length && tableRows.length > 0 && (
               <p className="daily-no-columns">No metrics are visible for this lens and variant.</p>
             )}
-            <DailyRecords key={activeFunnel} initialRecord={recordToOpen} rows={tableRows} columns={visibleMetricColumns} compactColumns={compactColumns}
-              viewMode={viewMode} isMobile={isMobile} dateRange={recordDateRange} onClearRange={() => changeRecordDateRange(null)}
-              variant={variantFilter} spendStart={spendStart} getValues={recordValues} selectedDates={selectedDates}
-              onSelect={toggleRowSelection} onClearSelection={clearSelection} onAnalyzeSelection={() => {
-                setReportTab("analysis");
+            <DailyRecords key={activeFunnel} {...recordActions} rows={tableRows} columns={visibleMetricColumns} compactColumns={compactColumns}
+              viewMode={viewMode} isMobile={isMobile} dateRange={recordDateRange} onClearRange={() => changeReportScope("all")}
+              spendStart={spendStart} getValues={recordValues} onClearSelection={clearSelection} onAnalyzeSelection={() => {
+                changeReportTab("analysis", true);
                 analysisTabRef.current?.focus({ preventScroll: true });
-                window.scrollTo(0, 0);
-              }}
-              isAdmin={isAdmin} onEdit={row => { setEditRow(row); setView("entry"); }} onDelete={setDelConfirm}
-              onFinalize={finalizeDay} onRecalculate={recalcSpend} />
+              }} />
             </section>
-            )}
+            </div>
           </div>
         )}
         {view === "entry" && isAdmin && <EntryForm initial={editRow} onSubmit={submitEntry} onCancel={() => { setView("dash"); setEditRow(null); }} isMobile={isMobile} />}
@@ -2580,7 +2617,7 @@ function RegPageMapModal({ flash, onClose, onSaved }) {
     setSaving(true);
     try {
       await api.setRegPageVariants(map);
-      let msg = Object.keys(map).length ? "Counted pages saved" : hasDefault ? "Reverted to default" : "Counted pages cleared — Page Views shows —";
+      let msg = Object.keys(map).length ? "Counted pages saved" : hasDefault ? "Reverted to default" : "Counted pages cleared. Tracked visitors are unavailable.";
       if (recount && (Object.keys(map).length || hasDefault)) { await api.recountPageViews(); msg += " · past days are recounting in the background"; }
       flash(msg); onSaved && onSaved(); onClose();
     }
@@ -2589,10 +2626,10 @@ function RegPageMapModal({ flash, onClose, onSaved }) {
   };
   return (
     <div className="modal-backdrop" style={S.overlay} onClick={onClose}>
-      <div ref={dialogRef} tabIndex={-1} className="modal-inner structured-dialog" role="dialog" aria-modal="true" aria-label="Page Views counted pages" style={{ ...S.modal, maxWidth: 660, width: "92%", textAlign: "left", padding: 0, display: "flex", flexDirection: "column", maxHeight: "85vh" }} onClick={e => e.stopPropagation()}>
+      <div ref={dialogRef} tabIndex={-1} className="modal-inner structured-dialog" role="dialog" aria-modal="true" aria-label="Counted registration pages" style={{ ...S.modal, maxWidth: 660, width: "92%", textAlign: "left", padding: 0, display: "flex", flexDirection: "column", maxHeight: "85vh" }} onClick={e => e.stopPropagation()}>
         <div style={{ padding: "20px 24px", borderBottom: "1px solid var(--ds-border)" }}>
-          <h2 style={{ fontSize: 18, fontWeight: 600, margin: 0, color: "var(--ds-gray-900)" }}>Page Views — counted pages</h2>
-          <div style={{ fontSize: 13, color: "var(--ds-gray-700)", marginTop: 4, lineHeight: 1.5 }}>Page Views = unique visitors per day who loaded any of these pages (one person = one view, however many pages or reloads). Use the full URL with no query string. If a page embeds another in an iframe, list only the outer page.{split && <> The variant column assigns each page to split-test A or B.</>}{isDefault && <span style={{ color: "var(--ds-gray-600)" }}> · currently using the built-in default</span>}</div>
+          <h2 style={{ fontSize: 18, fontWeight: 600, margin: 0, color: "var(--ds-gray-900)" }}>Counted registration pages</h2>
+          <div style={{ fontSize: 13, color: "var(--ds-gray-700)", marginTop: 4, lineHeight: 1.5 }}>Each tracked visitor who loads any of these pages counts once per Pacific day. Use the full URL with no query string. If a page embeds another in an iframe, list only the outer page.{split && <> The variant column assigns each page to a split-test variant.</>}{isDefault && <span style={{ color: "var(--ds-gray-600)" }}> · currently using the built-in default</span>}</div>
         </div>
         <div style={{ padding: 24, overflowY: "auto", flex: 1 }}>
           {rows === null ? <div style={{ color: "var(--ds-gray-600)" }}>Loading…</div> : (
@@ -2607,7 +2644,7 @@ function RegPageMapModal({ flash, onClose, onSaved }) {
                 </div>
               ))}
               <button style={{ ...S.btnLight, alignSelf: "flex-start", fontSize: 13 }} onClick={add}>+ Add page</button>
-              {rows.length === 0 && <div style={{ fontSize: 12, color: "var(--ds-gray-600)" }}>{hasDefault ? "No pages listed — saving empty reverts to the default (/webinar→A, /webinar-page→B)." : "No pages listed — Page Views shows — until you add one."}</div>}
+              {rows.length === 0 && <div style={{ fontSize: 12, color: "var(--ds-gray-600)" }}>{hasDefault ? "No pages listed — saving empty reverts to the default (/webinar→A, /webinar-page→B)." : "Add a page to count tracked visitors."}</div>}
             </div>
           )}
         </div>
@@ -3121,7 +3158,7 @@ function FunnelSettingsModal({ funnel, onCancel, onChanged, onEditPages }) {
     <div className="modal-backdrop" style={S.overlay} onClick={onCancel}>
       <form ref={dialogRef} tabIndex={-1} className="modal-inner" role="dialog" aria-modal="true" aria-label="Funnel settings" style={{ ...S.modal, maxWidth: 520, textAlign: "left", maxHeight: "88vh", overflowY: "auto" }} onClick={e => e.stopPropagation()} onSubmit={save}>
         <div style={{ fontSize: 18, fontWeight: 600, color: "var(--ds-gray-900)", marginBottom: 6 }}>Funnel settings — {loaded?.label || FUNNEL_META[funnel]?.label || funnel}</div>
-        <div style={{ color: "var(--ds-gray-700)", fontSize: 13, marginBottom: 14, lineHeight: 1.5 }}>Name, Facebook spend source, Page Views pages and split test for this funnel. Key: <code>{funnel}</code></div>
+        <div style={{ color: "var(--ds-gray-700)", fontSize: 13, marginBottom: 14, lineHeight: 1.5 }}>Name, Facebook spend source, tracked registration pages and split test for this funnel. Key: <code>{funnel}</code></div>
         {err && <div role="alert" style={{ background: "#FFF7F7", color: "#C00", padding: "10px 14px", borderRadius: 8, fontSize: 13, marginBottom: 12, border: "1px solid #F5B7B7" }}>{err}</div>}
         {notice && <div role="status" style={{ background: "#F0FDF4", color: "#166534", padding: "10px 14px", borderRadius: 8, fontSize: 13, marginBottom: 12, border: "1px solid #BBF7D0" }}>{notice}</div>}
         {!loaded ? <div style={{ fontSize: 13, color: "var(--ds-gray-600)", marginBottom: 14 }}>{err ? "" : "Loading…"}</div> : <>
@@ -3154,8 +3191,8 @@ function FunnelSettingsModal({ funnel, onCancel, onChanged, onEditPages }) {
             <button type="submit" disabled={busy || !dirty} aria-busy={busy} style={{ ...S.btnDark, flex: 1, justifyContent: "center" }}>{busy ? "Saving…" : "Save"}</button>
           </div>
           <div style={{ borderTop: "1px solid var(--ds-border)", padding: "14px 0" }}>
-            <div style={fieldLabel}>Page Views — counted pages</div>
-            <div style={{ fontSize: 12, color: "var(--ds-gray-700)", marginBottom: 8, wordBreak: "break-all" }}>{pages === null ? "Loading…" : pages.length ? pages.join(" · ") : "None yet — Page Views shows — until pages are added."}</div>
+            <div style={fieldLabel}>Counted registration pages</div>
+            <div style={{ fontSize: 12, color: "var(--ds-gray-700)", marginBottom: 8, wordBreak: "break-all" }}>{pages === null ? "Loading…" : pages.length ? pages.join(" · ") : "Add a page to count tracked visitors."}</div>
             <button type="button" disabled={dirty} title={dirty ? "Save changes first" : ""} onClick={onEditPages} style={{ ...S.btnLight, padding: "7px 14px", fontSize: 13 }}>Edit counted pages</button>
           </div>
           {loaded.fb_ad_account_id && (
@@ -3714,7 +3751,7 @@ function EntryForm({ initial, onSubmit, onCancel, isMobile }) {
   const set = (k, v) => setF(p => ({ ...p, [k]: v }));
   const go = () => onSubmit({ date: f.date, day: getLADay(f.date), fb_spend: parseFloat(f.fb_spend) || 0, fb_link_clicks: parseInt(f.fb_link_clicks) || 0, ...Object.fromEntries(FUNNEL_EVENTS.map(e => [e.column_name, parseInt(f[e.column_name]) || 0])), ...Object.fromEntries(FUNNEL_SOURCES.map(s => [s.column_name, parseInt(f[s.column_name]) || 0])), ...Object.fromEntries((FUNNEL_MILESTONES ? MILESTONE_COLS : []).map(k => [k, parseInt(f[k]) || 0])) });
   const fieldGroups = [
-    { title: "Traffic", description: "Ad spend and page visits", fields: [{ k: "fb_spend", l: "Facebook spend ($)", step: "0.01", ph: "0.00" }, { k: "fb_link_clicks", l: "Registration page visits", ph: "0" }] },
+    { title: "Traffic", description: "Spend and link clicks reported by Meta", fields: [{ k: "fb_spend", l: "Facebook spend ($)", step: "0.01", ph: "0.00" }, { k: "fb_link_clicks", l: AD_LINK_CLICKS, ph: "0" }] },
     { title: "Funnel events", description: "This funnel's event counts", fields: FUNNEL_EVENTS.map(e => ({ k: e.column_name, l: e.display_label, ph: "0" })) },
     { title: "Purchase sources", description: "Attribute purchases to their source", fields: FUNNEL_SOURCES.map(s => ({ k: s.column_name, l: s.display_label, ph: "0" })) },
     ...(FUNNEL_MILESTONES ? [{ title: "Retention", description: "How long attendees stayed", fields: [{ k: "stayed_45", l: "Stayed 45 minutes", ph: "0" }, { k: "stayed_60", l: "Stayed 60 minutes", ph: "0" }, { k: "stayed_80", l: "Stayed 80 minutes", ph: "0" }] }] : []),

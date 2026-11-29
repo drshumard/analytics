@@ -10,7 +10,7 @@ import { previewApi } from "./fixtures.mjs";
 const directory = dirname(fileURLToPath(import.meta.url));
 const project = resolve(directory, "../..");
 const root = join(project, "frontend");
-const port = Number(process.env.DESIGN_PREVIEW_PORT ?? 5428);
+const port = Number(process.env.DESIGN_PREVIEW_PORT ?? 5429);
 if (!Number.isInteger(port) || port < 1 || port > 65535) {
   throw new Error("DESIGN_PREVIEW_PORT must be an integer between 1 and 65535.");
 }

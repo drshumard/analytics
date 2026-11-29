@@ -83,7 +83,7 @@
     --mast-gutter: var(--overview-gutter);
   }
   .overview-layout #app-main.main-content { padding: 10px var(--overview-gutter) 30px !important; }
-  .overview-layout #app-main.main-content:has(.records-table.compact) { padding-bottom: 0 !important; }
+  .overview-layout #app-main.main-content:has(.performance-workbook > div:not([hidden]) .records-table.compact) { padding-bottom: 0 !important; }
   .report-mast { display: block; margin: 0; border: 0; }
   .report-pages { gap: 20px; border-bottom: 1px solid #d8dfe8; }
   .report-pages button { min-height: 44px; padding: 3px 0 8px; font-size: clamp(1.35rem, 5.9vw, 1.64rem); }

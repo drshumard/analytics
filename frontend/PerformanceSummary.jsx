@@ -1,7 +1,7 @@
 import { useState } from "react";
 import FunnelBreakdown from "./FunnelBreakdown.jsx";
 import PeriodChart from "./PeriodChart.jsx";
-import { periodLabel } from "./reporting-period.js";
+import { DAY, periodLabel } from "./reporting-period.js";
 import "./performance-summary.css";
 
 const fullDay = new Intl.DateTimeFormat("en-US", { weekday: "short", month: "short", day: "numeric", year: "numeric", timeZone: "UTC" });
@@ -13,10 +13,8 @@ function Chevron({ direction = "down" }) {
     strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><path d={paths[direction]} /></svg>;
 }
 
-function MetricChange({ metric, selection }) {
-  if (metric.coverage) return <span className="trend-coverage">{metric.coverage}</span>;
-  if (selection) return <span className="trend-coverage">{metric.agg === "avg" ? "Daily average" : "Selected total"}</span>;
-  if (metric.delta == null) return <span className="trend-coverage">No comparison</span>;
+function MetricChange({ metric }) {
+  if (metric.delta == null) return metric.comparisonNote && <span className="trend-coverage">{metric.comparisonNote}</span>;
   return <span className="trend-change" title={metric.priorLabel + " · " + metric.priorTotal}>
     <b>{metric.delta > 0 ? "+" : ""}{metric.delta.toLocaleString("en-US", { maximumFractionDigits: 1 })}%</b> vs. prior
   </span>;
@@ -28,13 +26,14 @@ function metricName(metric) {
 
 function MetricHeader({ metrics, active, onChange, selection, period, canCompare, showPrior, onTogglePrior }) {
   const hasStrip = metrics.length > 1 && metrics.length <= 5;
+  const priorChartEnd = Math.min(period.priorEnd, period.today - (period.length + 1) * DAY);
   return <header className={"trend-heading" + (hasStrip ? " has-strip" : "")}>
     {hasStrip && <div className="trend-strip" role="group" aria-label="Choose a metric to analyze" style={{ "--metric-count": metrics.length }}>
       {metrics.map(metric => <button key={metric.id} type="button" aria-label={`Chart ${metricName(metric)}, ${metric.value}`}
         aria-pressed={metric.id === active.id} onClick={() => onChange(metric.id)}>
         <span className="trend-name">{metricName(metric)}</span>
         <strong>{metric.value}</strong>
-        <MetricChange metric={metric} selection={selection} />
+        <MetricChange metric={metric} />
       </button>)}
     </div>}
     <div className="trend-choose">
@@ -45,10 +44,11 @@ function MetricHeader({ metrics, active, onChange, selection, period, canCompare
         </select>
       </label> : <span className="trend-single">{metricName(active)}</span>}
     </div>
-    <div className="trend-total"><strong>{active.value}</strong><MetricChange metric={active} selection={selection} /></div>
+    <div className="trend-total"><strong>{active.value}</strong><MetricChange metric={active} /></div>
+    <p className="trend-freshness" aria-live="polite">{active.coverage}</p>
     <div className="trend-key">
       <span><i aria-hidden="true" />{selection ? "Selected days" : periodLabel(period.start, period.end)}</span>
-      {canCompare && showPrior && <span><i className="trend-prior-line" aria-hidden="true" />{periodLabel(period.priorStart, period.priorEnd)}</span>}
+      {canCompare && showPrior && <span><i className="trend-prior-line" aria-hidden="true" />{periodLabel(period.priorStart, priorChartEnd)}</span>}
     </div>
     {canCompare && <label className="trend-compare">
       <input type="checkbox" aria-label="Compare periods" checked={showPrior} onChange={event => onTogglePrior(event.target.checked)} />
@@ -69,19 +69,23 @@ function DayInspector({ metrics, day, reported, formatValue, onSelect, onOpenDay
         <button type="button" className="inspect-step" aria-label="Inspect previous day" title="Previous reported day" disabled={!previous}
           onClick={() => onSelect(previous.date)}><Chevron direction="previous" /></button>
         <label className="inspect-date">
-          <span className="inspect-date-caption" aria-hidden="true">Day detail</span>
+          <span className="inspect-date-caption" aria-hidden="true">{day.isToday && day.available ? "Today so far · PT" : "Day detail"}</span>
           <span className="inspect-date-value" aria-hidden="true"><time dateTime={new Date(day.time).toISOString().slice(0, 10)}>
             <span className="inspect-long">{fullDay.format(day.time)}</span><span className="inspect-short">{shortDay.format(day.time)}</span>
           </time><Chevron /></span>
           <select aria-label="Inspect a reporting day" value={day.date} onChange={event => onSelect(event.target.value)}>
             {!day.available && <option value={day.date}>{fullDay.format(day.time)} · no record</option>}
-            {descending.map(d => <option key={d.date} value={d.date}>{fullDay.format(d.time)}</option>)}
+            {descending.map(d => <option key={d.date} value={d.date}>{fullDay.format(d.time)}{d.isToday ? " · Today so far · PT" : ""}</option>)}
           </select>
         </label>
         <button type="button" className="inspect-step" aria-label="Inspect next day" title="Next reported day" disabled={!next}
           onClick={() => onSelect(next.date)}><Chevron direction="next" /></button>
       </div>
-      <button type="button" className="inspect-open" disabled={!day.available} aria-label="Open daily record" onClick={() => onOpenDay(day.date)}>
+      <button type="button" className="inspect-open" disabled={!day.available} aria-label="Open daily record" onClick={event => {
+        // Touch browsers can activate a button without focusing it. Give the native dialog a return target.
+        event.currentTarget.focus({ preventScroll: true });
+        onOpenDay(day);
+      }}>
         Full record <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M2.5 8h10M8 3.5l4.5 4.5L8 12.5" /></svg>
       </button>
     </header>
@@ -100,7 +104,8 @@ export default function PerformanceSummary({ metrics, rows, events, period, sele
   const [showPrior, setShowPrior] = useState(true);
   const active = metrics.find(metric => metric.id === metricId) || metrics[0];
   const reported = (active?.days || []).filter(day => day.available);
-  const day = active?.days.find(item => item.date === inspected) || reported[reported.length - 1];
+  const day = active?.days.find(item => item.date === inspected)
+    || reported.filter(item => item.value != null).at(-1) || reported.at(-1);
   const canCompare = !selection && !!active?.days.some(item => item.priorValue != null);
 
   return <div className="analysis-workspace">
@@ -112,7 +117,8 @@ export default function PerformanceSummary({ metrics, rows, events, period, sele
           formatValue={value => formatValue(value, active.format)} currency={active.format === "currency"} compare={canCompare && showPrior} label={active.label} /></div>
       </> : <div className="no-report-metrics"><p>No summary metrics are available for this selection.</p><button type="button" onClick={onEdit}>Configure metrics</button></div>}
     </section>
-    <DayInspector day={day} reported={reported} metrics={metrics} formatValue={formatValue} onSelect={setInspected} onOpenDay={onOpenDay} />
+    <DayInspector day={day} reported={reported} metrics={metrics} formatValue={formatValue} onSelect={setInspected}
+      onOpenDay={item => onOpenDay(item.date, { key: active.key, label: metricName(active), value: item.value == null ? "—" : formatValue(item.value, active.format) })} />
     <FunnelBreakdown rows={rows} events={events} />
   </div>;
 }
