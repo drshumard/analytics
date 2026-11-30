@@ -1,5 +1,5 @@
 import { createFormulaEvaluator, formulaReferences } from "./metric-formulas.js";
-import { periodLabel, reportingDays, summarizeMetricDays } from "./reporting-period.js";
+import { dayTime, periodLabel, reportingDays, summarizeMetricDays } from "./reporting-period.js";
 
 const formatters = {
   number: new Intl.NumberFormat("en-US", { maximumFractionDigits: 2 }),
@@ -17,6 +17,20 @@ function field(row, key) {
   if (!row) return null;
   if (key === "purchases" || key === "total_purchases") return number(row.total_purchases ?? row.purchases);
   return number(row[key]);
+}
+
+// Keep the date, record metadata and individual buckets for chart drilldowns.
+// A combined count is meaningful only when both selected arms measured it.
+export function projectVariantRows(rows, variants, fields) {
+  if (!variants.length) return rows;
+  return rows.map(row => {
+    const projected = { ...row };
+    for (const key of fields) {
+      const values = variants.map(id => field(row.variants?.[id], key));
+      projected[key] = values.every(Number.isFinite) ? values.reduce((sum, value) => sum + value, 0) : null;
+    }
+    return projected;
+  });
 }
 
 // Resolve each formula once. The same measured operands govern daily values,
@@ -120,11 +134,22 @@ export function overviewSelection(catalog, events, saved) {
     .filter(key => byKey.has(key)).map(key => byKey.get(key));
 }
 
-export function overviewSummaries(metrics, rows, period, variant) {
+export function overviewSummaries(metrics, rows, period, variant, variantIds = []) {
   if (!metrics.length) return [];
   const pairs = reportingDays(rows, new Set(), period);
   const currentRows = pairs.map(day => day.row).filter(Boolean);
   const priorRows = pairs.map(day => day.priorRow).filter(Boolean);
+  // Each arm's "Prior" readout is the actual previous window. The delta
+  // calculation below separately excludes days comparable only to a partial today.
+  const priorWindow = variantIds.length ? rows.filter(row => {
+    const time = dayTime(row.date);
+    return time >= period.priorStart && time <= period.priorEnd;
+  }) : [];
+  const arms = variantIds.map(id => ({
+    id,
+    current: currentRows.map(row => row.variants?.[id]).filter(Boolean),
+    prior: priorWindow.map(row => row.variants?.[id]).filter(Boolean),
+  }));
   return metrics.map(metric => {
     const days = pairs.map(({time, date, isToday, priorDate, row, priorRow}) => ({
       time, date, isToday, priorDate, available: !!row,
@@ -151,7 +176,13 @@ export function overviewSummaries(metrics, rows, period, variant) {
     else if (complete && !completePrior) {
       comparisonNote = priorCount === period.length ? "Prior calculation unavailable" : priorCount ? "Prior period incomplete" : "No prior data";
     } else if (complete && previous === 0) comparisonNote = "Prior value was zero";
-    return { ...metric, days, total, previous, delta, coverage, reportedCount, comparisonNote,
+    const variantValues = arms.map(({ id, current, prior }) => ({
+      id,
+      value: metric.aggregate(current),
+      previous: metric.aggregate(prior),
+      reportedCount: current.filter(metric.canRead).length,
+    }));
+    return { ...metric, days, total, previous, delta, coverage, reportedCount, comparisonNote, variantValues,
       value: metric.formatValue(total), priorTotal: metric.formatValue(previous),
       priorLabel: periodLabel(period.priorStart, period.priorEnd),
     };

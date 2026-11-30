@@ -58,7 +58,7 @@ const steps = [
   { id: "overview", title: "Your day at a glance", Preview: OverviewPreview,
     text: <>Overview opens on today. Use the arrows to browse days, select a card to see its trend, or choose <strong>Edit cards</strong> to change your metrics.</> },
   { id: "variants", title: "Compare variants", Preview: VariantsPreview,
-    text: <>In Overview, open <strong>Compare variants</strong> and pick your dates and baseline. Use <strong>Metrics</strong> to choose which results appear side by side.</> },
+    text: <>Pick two variants beside the dates to see their values on each card. Open <strong>Compare variants</strong> to choose a baseline and more metrics.</> },
   { id: "analysis", title: "Explore metric trends", Preview: AnalysisPreview,
     text: <>Open <strong>Period analysis</strong> to compare your selected range with the previous period. Select a day on the chart to inspect its results.</> },
   { id: "chat", title: "Ask a follow-up in Chat", Preview: ChatPreview,

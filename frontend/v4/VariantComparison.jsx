@@ -179,11 +179,11 @@ function cellChange(cell, baseline, format) {
   );
 }
 
-export default function VariantComparison({ data, dayLabel, metricPreference, variantPreference }) {
-  const [reference, setReference] = useState(null);
+export default function VariantComparison({ data, dayLabel, metricPreference, variantPreference, initialVariants }) {
+  const [reference, setReference] = useState(initialVariants?.[0] ?? null);
   const [savingDefault, setSavingDefault] = useState(false);
   const [defaultError, setDefaultError] = useState("");
-  const [picked, setPicked] = useState(null);
+  const [picked, setPicked] = useState(initialVariants ?? null);
   if (!data || variantPreference?.loading)
     return (
       <p className="pa-empty" role="status">

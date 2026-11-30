@@ -187,9 +187,9 @@ function aggregate(metric, observations) {
   return cell;
 }
 
-export function buildVariantComparison({ rows, period, selectedDates = [], testStart = null, cards = [], baseMetrics, customs = [], evaluateCustoms }) {
+export function buildVariantComparison({ rows, period, selectedDates = [], testStart = null, cards = [], baseMetrics, customs = [], evaluateCustoms, includeVariants }) {
   const { dates, ...scope } = comparisonWindow(rows, period, selectedDates, testStart);
-  const variants = ["A", "B", ...(rows.some(hasThirdAssignment) ? ["C"] : []), "undetected"]
+  const variants = ["A", "B", ...(includeVariants?.includes("C") || rows.some(hasThirdAssignment) ? ["C"] : []), "undetected"]
     .map(id => ({ id, label: id === "undetected" ? "Undetected" : "Variant " + id }));
   const definitions = metricDefinitions(baseMetrics, cards, customs);
   const inputs = customInputs(customs, baseMetrics);
