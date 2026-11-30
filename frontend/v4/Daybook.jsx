@@ -3,7 +3,6 @@ import {
   Activity,
   ArrowDownRight,
   ArrowUpRight,
-  BarChart3,
   CalendarDays,
   ChevronLeft,
   ChevronRight,
@@ -14,12 +13,16 @@ import {
   Clock3,
   FileText,
   MousePointer2,
+  SlidersHorizontal,
   Pencil,
   ShoppingBag,
   UsersRound,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import VariantComparison from "./VariantComparison";
+import OverviewPeriods from "./OverviewPeriods";
+import OverviewTrend from "./OverviewTrend";
+import { display } from "./analysis-format";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Calendar } from "@/components/ui/calendar";
 import {
@@ -27,7 +30,7 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from "@/components/ui/popover";
-import { DAY, dayKey, dayTime } from "../reporting-period";
+import { DAY, dayKey, dayTime, periodLabel } from "../reporting-period";
 import "./daybook.css";
 
 const dateFormat = (options) =>
@@ -53,11 +56,6 @@ const currencyFormat = new Intl.NumberFormat("en-US", {
   style: "currency",
   currency: "USD",
 });
-const compactCount = new Intl.NumberFormat("en-US", {
-  notation: "compact",
-  maximumFractionDigits: 1,
-});
-
 function localDate(utcTime) {
   const day = new Date(utcTime);
   return new Date(
@@ -84,54 +82,13 @@ function formatValue(value, key) {
   return (key === "fb_spend" ? currencyFormat : countFormat).format(value);
 }
 
-function getHeadlineMetrics(events, columns) {
-  const funnelEvents = events.filter(
-    (event) =>
-      event.column_name &&
-      !["purchases", "total_purchases", "fb_spend"].includes(event.column_name),
-  );
-  const lead =
-    funnelEvents.find((event) => /regist/i.test(event.column_name)) ??
-    funnelEvents[0];
-  const next =
-    funnelEvents.find(
-      (event) => event !== lead && /attend/i.test(event.column_name),
-    ) ?? funnelEvents.find((event) => event !== lead);
-  const definitions = [];
-  if (lead)
-    definitions.push({
-      key: lead.column_name,
-      label: lead.display_label,
-      Icon: UsersRound,
-    });
-  if (next)
-    definitions.push({
-      key: next.column_name,
-      label: next.display_label,
-      Icon: /attend/i.test(next.column_name) ? UserRoundCheck : Activity,
-    });
-  definitions.push({
-    key: "total_purchases",
-    label: "Purchases",
-    Icon: ShoppingBag,
-  });
-  if (columns.some((column) => column.key === "fb_spend"))
-    definitions.push({
-      key: "fb_spend",
-      label: "Ad spend",
-      Icon: CircleDollarSign,
-    });
-  if (
-    definitions.length < 4 &&
-    columns.some((column) => column.key === "reg_page_visits")
-  ) {
-    definitions.push({
-      key: "reg_page_visits",
-      label: "Registration-page visitors",
-      Icon: MousePointer2,
-    });
-  }
-  return definitions;
+function cardIcon(key) {
+  if (/regist|enroll/i.test(key)) return UsersRound;
+  if (/attend/i.test(key)) return UserRoundCheck;
+  if (/spend|cost/i.test(key)) return CircleDollarSign;
+  if (/purchase|sale/i.test(key)) return ShoppingBag;
+  if (/visit|click/i.test(key)) return MousePointer2;
+  return Activity;
 }
 
 function usePhoneLayout() {
@@ -154,8 +111,11 @@ function DateNavigation({
   onSelect,
   variantControl,
   phone,
-  status,
+  period,
+  filter,
+  onPeriodChange,
 }) {
+  const single = filter === "day";
   const [calendarOpen, setCalendarOpen] = useState(false);
   const dateId = useId();
   const pageSize = 7;
@@ -169,7 +129,7 @@ function DateNavigation({
     (_, i) => pageEnd - (pageSize - 1 - i) * DAY,
   );
   const datePicker = (
-    <Popover open={calendarOpen} onOpenChange={setCalendarOpen}>
+    <Popover open={single && calendarOpen} onOpenChange={setCalendarOpen}>
       <PopoverTrigger asChild>
         <Button
           variant="outline"
@@ -193,8 +153,11 @@ function DateNavigation({
                 {phoneDate.format(selected)}
               </time>
               <span className="db-jump-meta">
-                {status}
-                <span>Pacific time</span>
+                <span>
+                  {selected === todayTime
+                    ? "Today · Pacific time"
+                    : "Pacific time"}
+                </span>
               </span>
             </span>
           ) : (
@@ -241,66 +204,105 @@ function DateNavigation({
     <>
       <header className="db-mast">
         <div>
-          <h1>Daily brief</h1>
+          <h1>Overview</h1>
           {!phone && (
             <div className="db-dateline" aria-live="polite" aria-atomic="true">
-              <span>{longDate.format(selected)}</span>
+              <span>
+                {single
+                  ? longDate.format(selected)
+                  : periodLabel(period.start, period.end, true)}
+              </span>
               <span className="db-zone">Pacific time</span>
             </div>
           )}
         </div>
+        <OverviewPeriods
+          filter={filter}
+          period={period}
+          onChange={onPeriodChange}
+        />
         <div className="db-mast-tools">
           {variantControl}
-          {!phone && datePicker}
+          {single && !phone && datePicker}
         </div>
       </header>
-      <nav className="db-days" aria-label="Browse daily briefs">
-        <Button
-          variant="ghost"
-          className="db-step"
-          aria-label="Previous day"
-          disabled={selected <= firstTime}
-          onClick={() => onSelect(selected - DAY)}
+      <div className="db-date-rail">
+        <div
+          className="db-date-track"
+          data-open={single}
+          aria-hidden={!single || undefined}
+          inert={!single}
         >
-          <ChevronLeft aria-hidden="true" />
-        </Button>
-        {phone ? (
-          datePicker
-        ) : (
-          <div className="db-day-list" style={{ "--db-page-size": pageSize }}>
-            {days.map((time) => (
-              <button
-                className="db-date"
-                type="button"
-                key={time}
-                aria-label={longDate.format(time)}
-                aria-current={time === selected ? "date" : undefined}
-                disabled={time < firstTime}
-                onClick={() => onSelect(time)}
+          <div className="db-date-clip">
+            <nav className="db-days" aria-label="Browse overview days">
+              <Button
+                variant="ghost"
+                className="db-step"
+                aria-label="Previous day"
+                disabled={selected <= firstTime}
+                onClick={() => onSelect(selected - DAY)}
               >
-                <span className="db-dow">{weekDay.format(time)}</span>
-                <span className="db-day-number">
-                  {new Date(time).getUTCDate()}
-                </span>
-                {time === todayTime && (
-                  <span className="db-today" aria-label="Today">
-                    Today
-                  </span>
-                )}
-              </button>
-            ))}
+                <ChevronLeft aria-hidden="true" />
+              </Button>
+              {phone ? (
+                datePicker
+              ) : (
+                <div
+                  className="db-day-list"
+                  style={{ "--db-page-size": pageSize }}
+                >
+                  {days.map((time) => (
+                    <button
+                      className="db-date"
+                      type="button"
+                      key={time}
+                      aria-label={longDate.format(time)}
+                      aria-current={time === selected ? "date" : undefined}
+                      disabled={time < firstTime}
+                      onClick={() => onSelect(time)}
+                    >
+                      <span className="db-dow">{weekDay.format(time)}</span>
+                      <span className="db-day-number">
+                        {new Date(time).getUTCDate()}
+                      </span>
+                      {time === todayTime && (
+                        <span className="db-today" aria-label="Today">
+                          Today
+                        </span>
+                      )}
+                    </button>
+                  ))}
+                </div>
+              )}
+              <Button
+                variant="ghost"
+                className="db-step"
+                aria-label="Next day"
+                disabled={selected >= todayTime}
+                onClick={() => onSelect(selected + DAY)}
+              >
+                <ChevronRight aria-hidden="true" />
+              </Button>
+            </nav>
+          </div>
+        </div>
+        {phone && (
+          <div
+            className="db-date-track"
+            data-open={!single}
+            aria-hidden={single || undefined}
+            inert={single}
+          >
+            <div className="db-date-clip">
+              <div className="db-range-span" aria-live="polite">
+                <CalendarDays aria-hidden="true" size={16} />
+                <span>{periodLabel(period.start, period.end, true)}</span>
+                <small>Pacific time</small>
+              </div>
+            </div>
           </div>
         )}
-        <Button
-          variant="ghost"
-          className="db-step"
-          aria-label="Next day"
-          disabled={selected >= todayTime}
-          onClick={() => onSelect(selected + DAY)}
-        >
-          <ChevronRight aria-hidden="true" />
-        </Button>
-      </nav>
+      </div>
     </>
   );
 }
@@ -324,182 +326,77 @@ function MiniSeries({ values }) {
 
 function HeadlineMetric({
   metric,
-  row,
-  previousRow,
-  isToday,
+  period,
+  single,
+  priorDay,
   series,
   active,
   onClick,
 }) {
-  const number = numericValue(row, metric.key);
-  const prev = numericValue(previousRow, metric.key);
-  const hasChange = !isToday && number !== null && prev !== null && prev !== 0;
-  const delta = hasChange ? (100 * (number - prev)) / Math.abs(prev) : null;
+  const Icon = cardIcon(metric.key);
+  const format =
+    metric.formatValue || ((value) => display(value, metric.format));
+  const delta = metric.delta;
   const trendIcon =
     delta > 0 ? <ArrowUpRight /> : delta < 0 ? <ArrowDownRight /> : null;
+
+  let comparison;
+  if (Number.isFinite(delta)) {
+    comparison = (
+      <>
+        {trendIcon}
+        {delta.toLocaleString("en-US", {
+          maximumFractionDigits: 1,
+          signDisplay: "exceptZero",
+        })}
+        % vs prior {single ? "day" : "period"}
+      </>
+    );
+  } else if (single) {
+    comparison = (
+      <>
+        Prior day <b>{format(priorDay)}</b>
+      </>
+    );
+  } else if (metric.reportedCount < period.length) {
+    comparison = (
+      <>
+        {metric.reportedCount} of {period.length} days reported
+      </>
+    );
+  } else if (period.end === period.today) {
+    comparison = "Includes today so far";
+  } else {
+    comparison = metric.comparisonNote || (
+      <>
+        Prior period <b>{metric.priorTotal || "—"}</b>
+      </>
+    );
+  }
   return (
     <button
       type="button"
       className="db-kpi"
       aria-pressed={active}
-      aria-label={`Show ${metric.label} trend, ${formatValue(number, metric.key)}`}
+      aria-label={`Show ${metric.label} trend, ${metric.value}`}
       onClick={onClick}
     >
       <span className="db-kpi-label">
-        <metric.Icon aria-hidden="true" size={15} />
+        <Icon aria-hidden="true" size={15} />
         {metric.label}
       </span>
       <span className="db-kpi-main">
-        <strong>{formatValue(number, metric.key)}</strong>
-        <MiniSeries values={series} />
+        <strong data-long={String(metric.value).length >= 10 || undefined}>
+          {metric.value}
+        </strong>
+        {!series.some((value) => value < 0) && <MiniSeries values={series} />}
       </span>
-      <span className="db-kpi-note">
-        {hasChange ? (
-          <>
-            {trendIcon}
-            {Math.abs(delta).toLocaleString("en-US", {
-              maximumFractionDigits: 1,
-            })}
-            % {delta === 0 ? "change" : delta > 0 ? "higher" : "lower"} vs prior
-            day
-          </>
-        ) : (
-          <>
-            Prior day <b>{formatValue(prev, metric.key)}</b>
-          </>
-        )}
-      </span>
+      <span className="db-kpi-note">{comparison}</span>
     </button>
   );
 }
 
-function niceLimit(max) {
-  if (max <= 2) return 2;
-  const magnitude = 10 ** Math.floor(Math.log10(max));
-  return (
-    ([1, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10].find(
-      (step) => max <= step * magnitude,
-    ) ?? 10) * magnitude
-  );
-}
-
-function DailyTrend({ metric, history, selected, todayTime, onOpenAnalysis }) {
-  const chartId = useId();
-  const [hovered, setHovered] = useState(null);
-  const observed = history.map((point) => numericValue(point.row, metric.key));
-  const maximum = niceLimit(Math.max(0, ...observed.filter((v) => v !== null)));
-  const focusIndex = hovered === null ? history.length - 1 : hovered;
-  const focusDay = history[focusIndex];
-  const axisLabel = (n) =>
-    (metric.key === "fb_spend" ? "$" : "") + compactCount.format(n);
-  return (
-    <section className="db-panel db-trend" aria-labelledby={chartId}>
-      <div className="db-panel-heading">
-        <div>
-          <h2 id={chartId}>{metric.label} trend</h2>
-          <p>14 days ending {shortDate.format(selected)}</p>
-        </div>
-        <Button
-          variant="outline"
-          size="sm"
-          className="db-analysis-action"
-          onClick={() => onOpenAnalysis(metric.key, dayKey(selected))}
-        >
-          <BarChart3 size={14} aria-hidden="true" />
-          Analysis
-        </Button>
-      </div>
-      <span id={chartId + "-instructions"} className="sr-only">
-        Use the left and right arrow keys to inspect the daily values.
-      </span>
-      <div
-        className="db-chart"
-        role="group"
-        aria-label={`${metric.label} by day`}
-        aria-describedby={chartId + "-instructions"}
-      >
-        <div className="db-chart-grid" aria-hidden="true">
-          {[maximum, maximum / 2, 0].map((value) => (
-            <span key={value}>
-              <b>{axisLabel(value)}</b>
-              <i />
-            </span>
-          ))}
-        </div>
-        <div
-          className="db-bars"
-          onMouseLeave={() => setHovered(null)}
-          onKeyDown={(event) => {
-            const bars = Array.from(event.currentTarget.children);
-            const index = bars.indexOf(event.target);
-            const target = {
-              ArrowLeft: Math.max(0, index - 1),
-              ArrowRight: Math.min(bars.length - 1, index + 1),
-              Home: 0,
-              End: bars.length - 1,
-            }[event.key];
-            if (target === undefined || index < 0) return;
-            event.preventDefault();
-            bars[target].focus();
-          }}
-        >
-          {history.map(({ time }, i) => {
-            const value = observed[i];
-            return (
-              <button
-                key={time}
-                type="button"
-                aria-label={`${shortDate.format(time)}, ${metric.label}: ${value === null ? "unavailable" : formatValue(value, metric.key)}`}
-                tabIndex={i === focusIndex ? 0 : -1}
-                aria-describedby={
-                  hovered === i ? chartId + "-value" : undefined
-                }
-                data-active={i === focusIndex || undefined}
-                onFocus={() => setHovered(i)}
-                onBlur={() => setHovered(null)}
-                onMouseEnter={() => setHovered(i)}
-                onClick={() => setHovered(i)}
-              >
-                {value === null ? (
-                  <span className="db-bar-gap" />
-                ) : (
-                  <span
-                    className="db-bar"
-                    data-partial={time === todayTime || undefined}
-                    style={{
-                      height: `max(${value === 0 ? 2 : 3}px, ${Math.min(100, (value / maximum) * 100)}%)`,
-                    }}
-                  />
-                )}
-              </button>
-            );
-          })}
-        </div>
-        <div className="db-x-axis" aria-hidden="true">
-          {history.map((p, i) => (
-            <span key={p.time}>
-              {[0, 4, 9, 13].includes(i) ? shortDate.format(p.time) : ""}
-            </span>
-          ))}
-        </div>
-      </div>
-      <div className="db-chart-foot" id={chartId + "-value"} aria-live="polite">
-        <span>
-          <i aria-hidden="true" />
-          {shortDate.format(focusDay.time)}
-          {focusDay.time === todayTime ? " so far" : ""}
-        </span>
-        <strong>
-          {observed[focusIndex] === null
-            ? "No reported value"
-            : formatValue(observed[focusIndex], metric.key)}
-        </strong>
-      </div>
-    </section>
-  );
-}
-
-function EventVolume({ events, row }) {
+function EventVolume({ events, rows, single }) {
   const titleId = useId();
   const byKey = new Map(
     events
@@ -510,18 +407,29 @@ function EventVolume({ events, row }) {
       .map((e) => [e.column_name, e.display_label || e.column_name]),
   );
   byKey.set("total_purchases", "Purchases");
-  const stages = [...byKey].map(([key, label]) => ({
-    key,
-    label,
-    value: numericValue(row, key),
-  }));
+  const stages = [...byKey].map(([key, label]) => {
+    const observed = rows
+      .map((row) => numericValue(row, key))
+      .filter(Number.isFinite);
+    return {
+      key,
+      label,
+      value: observed.length
+        ? observed.reduce((sum, value) => sum + value, 0)
+        : null,
+    };
+  });
   const max = Math.max(1, ...stages.map((event) => event.value ?? 0));
   return (
     <section className="db-panel db-volume" aria-labelledby={titleId}>
       <div className="db-panel-heading">
         <div>
           <h2 id={titleId}>Event volume</h2>
-          <p>People per event on this day</p>
+          <p>
+            {single
+              ? "People per event on this day"
+              : `Totals from ${rows.length} reported ${rows.length === 1 ? "day" : "days"}`}
+          </p>
         </div>
       </div>
       <dl>
@@ -606,7 +514,7 @@ function DayDetail({
             className="db-foot-button"
             size="sm"
             variant="outline"
-            onClick={onOpenRecords}
+            onClick={() => onOpenRecords()}
           >
             All records
           </Button>
@@ -651,6 +559,75 @@ function DayDetail({
   );
 }
 
+function PeriodRecords({
+  rows,
+  period,
+  metric,
+  onSelect,
+  getCardValue,
+  onOpenRecords,
+}) {
+  const [expanded, setExpanded] = useState(false);
+  const regionId = useId();
+  return (
+    <section className="db-details">
+      <div className="db-detail-head">
+        <button
+          type="button"
+          className="db-detail-toggle"
+          aria-expanded={expanded}
+          aria-controls={regionId}
+          onClick={() => setExpanded(!expanded)}
+        >
+          <span className="db-detail-symbol">
+            <FileText size={19} aria-hidden="true" />
+          </span>
+          <span>
+            <strong>Daily records</strong>
+            <small>
+              {rows.length} of {period.length} days reported
+            </small>
+          </span>
+          <ChevronRight
+            className="db-detail-chevron"
+            aria-hidden="true"
+            size={16}
+          />
+        </button>
+        <Button
+          variant="outline"
+          size="sm"
+          className="db-foot-button"
+          onClick={onOpenRecords}
+        >
+          All records
+        </Button>
+      </div>
+      {expanded && (
+        <div id={regionId} className="db-period-records">
+          <div className="db-period-record-head">
+            <span>Reporting day</span>
+            <span>{metric?.label}</span>
+          </div>
+          {rows.map((row) => (
+            <button
+              key={row.date}
+              type="button"
+              onClick={() => onSelect(row.date)}
+            >
+              <span>{phoneDate.format(dayTime(row.date))}</span>
+              <span>
+                {metric && metric.formatValue(getCardValue(metric, row))}
+                <ChevronRight size={14} aria-hidden="true" />
+              </span>
+            </button>
+          ))}
+        </div>
+      )}
+    </section>
+  );
+}
+
 export default function Daybook({
   rows = [],
   today,
@@ -669,6 +646,12 @@ export default function Daybook({
   mode,
   onMode,
   comparePeriod,
+  period: providedPeriod,
+  periodFilter = "day",
+  onPeriodChange,
+  headlineCards = [],
+  onEditCards,
+  getCardValue,
 }) {
   const phone = usePhoneLayout();
   const todayTime = dayTime(today);
@@ -679,109 +662,147 @@ export default function Daybook({
     firstTime,
     Math.min(todayTime, dayTime(selectedDay || today)),
   );
+  const single = periodFilter === "day";
+  const period = providedPeriod ?? {
+    start: selected,
+    end: selected,
+    length: 1,
+    today: todayTime,
+  };
   const records = useMemo(
     () => new Map(rows.map((row) => [dayTime(row.date), row])),
     [rows],
   );
-  const metrics = getHeadlineMetrics(events, columns);
-  const incomingKey = initialMetricKey ?? leadingMetric?.key;
-  const requestedKey =
-    incomingKey === "purchases" ? "total_purchases" : incomingKey;
-  const headline = metrics.find((item) =>
-    requestedKey
-      ? item.key === requestedKey
-      : leadingMetric?.label === item.label,
-  );
-  const [activeMetric, setActiveMetric] = useState(headline?.key);
-  useEffect(() => {
-    setActiveMetric(headline?.key);
-  }, [headline?.key]);
-  const metric = metrics.find((m) => m.key === activeMetric) || metrics[0];
-  const leadDetail = !headline && !!(requestedKey || leadingMetric?.label);
-  const history = Array.from({ length: 14 }, (_, index) => {
-    const time = selected - (13 - index) * DAY;
-    return { time, row: records.get(time) };
+  const inRange = rows.filter((row) => {
+    const time = dayTime(row.date);
+    return time >= period.start && time <= period.end;
   });
-  const row = records.get(selected);
-  const dayDetail = row && (
-    <DayDetail
-      key={selected + (requestedKey ?? leadingMetric?.label ?? "")}
-      row={row}
-      columns={columns}
-      getValues={getValues}
-      isAdmin={isAdmin}
-      onEditDay={onEditDay}
-      onOpenRecords={onOpenRecords}
-      leadingKey={leadDetail ? requestedKey : undefined}
-      leadingLabel={leadDetail ? leadingMetric?.label : undefined}
+  const canonical = (key) => (key === "purchases" ? "total_purchases" : key);
+  const requestedKey = canonical(initialMetricKey ?? leadingMetric?.key);
+  const requested = headlineCards.find((card) =>
+    requestedKey
+      ? canonical(card.key) === requestedKey
+      : leadingMetric?.label === card.label,
+  );
+  const [activeKey, setActiveKey] = useState(requested?.key);
+  useEffect(() => setActiveKey(requested?.key), [requested?.key]);
+  const metric =
+    headlineCards.find((card) => card.key === activeKey) ?? headlineCards[0];
+  const leadDetail =
+    single && !requested && !!(requestedKey || leadingMetric?.label);
+  const row = records.get(period.end);
+  const read = getCardValue ?? ((card, row) => numericValue(row, card.key));
+  const priorRow = records.get(period.start - DAY);
+  const miniLength = single ? 10 : Math.min(period.length, 10);
+  const miniRows = Array.from({ length: miniLength }, (_, i) =>
+    records.get(period.end - (miniLength - 1 - i) * DAY),
+  );
+  const selectRecord = (date) => {
+    if (!single) onPeriodChange("day");
+    onSelectDay(date);
+  };
+  const details = single ? (
+    row && (
+      <DayDetail
+        key={period.end + (requestedKey ?? leadingMetric?.label ?? "")}
+        row={row}
+        columns={columns}
+        getValues={getValues}
+        isAdmin={isAdmin}
+        onEditDay={onEditDay}
+        onOpenRecords={onOpenRecords}
+        leadingKey={leadDetail ? requestedKey : undefined}
+        leadingLabel={leadDetail ? leadingMetric?.label : undefined}
+      />
+    )
+  ) : (
+    <PeriodRecords
+      key={period.start + "-" + period.end}
+      rows={inRange}
+      period={period}
+      metric={metric}
+      getCardValue={read}
+      onSelect={selectRecord}
+      onOpenRecords={() => onOpenRecords(period, periodFilter)}
     />
   );
   const comparison = useMemo(
-    () =>
-      mode === "variants" && comparePeriod
-        ? comparePeriod({
-            start: selected,
-            end: selected,
-            length: 1,
-            today: todayTime,
-          })
-        : null,
-    [comparePeriod, mode, selected, todayTime],
+    () => (mode === "variants" && comparePeriod ? comparePeriod(period) : null),
+    [mode, comparePeriod, period.start, period.end, period.today],
   );
-  const status = selected === todayTime && row && (
-    <span className="db-progress">
-      <span aria-hidden="true" />
-      Day in progress
-    </span>
+  const edit = (
+    <Button
+      variant="ghost"
+      size="sm"
+      className="db-edit-cards"
+      aria-label="Edit cards"
+      onClick={onEditCards}
+    >
+      <SlidersHorizontal aria-hidden="true" />
+      <span>Edit cards</span>
+    </Button>
   );
-  const overview = row ? (
+  const overview = inRange.length ? (
     <>
-      <div
-        className="db-metrics"
-        style={{ "--db-metric-count": metrics.length }}
-        role="group"
-        aria-label="Daily metrics, select a metric to chart"
-      >
-        {metrics.map((item) => (
-          <HeadlineMetric
-            key={item.key}
-            metric={item}
-            row={row}
-            previousRow={records.get(selected - DAY)}
-            isToday={selected === todayTime}
-            active={metric.key === item.key}
-            onClick={() => setActiveMetric(item.key)}
-            series={history
-              .slice(-10)
-              .map((point) => numericValue(point.row, item.key))}
+      {headlineCards.length ? (
+        <div
+          className="db-metrics"
+          style={{ "--db-metric-count": Math.min(headlineCards.length, 4) }}
+          role="group"
+          aria-label={
+            (single ? "Daily" : "Period") + " metrics, select a metric to chart"
+          }
+        >
+          {headlineCards.map((card) => (
+            <HeadlineMetric
+              key={card.key}
+              metric={card}
+              period={period}
+              single={single}
+              priorDay={priorRow ? read(card, priorRow) : null}
+              series={miniRows.map((row) => (row ? read(card, row) : null))}
+              active={metric === card}
+              onClick={() => setActiveKey(card.key)}
+            />
+          ))}
+        </div>
+      ) : (
+        <p className="db-no-cards">
+          No metric cards selected. Choose cards with Edit cards.
+        </p>
+      )}
+      {leadDetail && details}
+      <div className={"db-panels" + (!metric ? " db-events-only" : "")}>
+        <EventVolume events={events} rows={inRange} single={single} />
+        {metric && (
+          <OverviewTrend
+            key={[metric.key, single, period.start, period.end].join("-")}
+            metric={metric}
+            rows={rows}
+            period={period}
+            single={single}
+            getCardValue={read}
+            onOpenAnalysis={onOpenAnalysis}
           />
-        ))}
+        )}
       </div>
-      {leadDetail && dayDetail}
-      <div className="db-panels">
-        <EventVolume events={events} row={row} />
-        <DailyTrend
-          key={metric.key + selected}
-          metric={metric}
-          history={history}
-          selected={selected}
-          todayTime={todayTime}
-          onOpenAnalysis={onOpenAnalysis}
-        />
-      </div>
-      {!leadDetail && dayDetail}
+      {!leadDetail && details}
     </>
   ) : (
     <div className="db-empty" role="status">
       <Clock3 aria-hidden="true" size={23} />
-      <h2>No report for {shortDate.format(selected)}</h2>
+      <h2>
+        {single
+          ? "No report for " + shortDate.format(period.end)
+          : "No reports for " + periodLabel(period.start, period.end)}
+      </h2>
       <p>
         {rows.length
-          ? "Choose another date to see its daily metrics."
+          ? "Choose another reporting period to see its metrics."
           : "Daily records will appear here as data arrives."}
       </p>
       {rows.length > 0 && (
-        <Button variant="outline" onClick={() => onSelectDay(rows[0].date)}>
+        <Button variant="outline" onClick={() => selectRecord(rows[0].date)}>
           Latest reported day
         </Button>
       )}
@@ -791,41 +812,54 @@ export default function Daybook({
     <article className="daybook">
       <DateNavigation
         phone={phone}
-        status={status}
-        selected={selected}
+        selected={period.end}
         todayTime={todayTime}
         firstTime={firstTime}
-        variantControl={comparison ? null : variantControl}
+        filter={periodFilter}
+        period={period}
+        onPeriodChange={onPeriodChange}
+        variantControl={
+          mode === "variants" && comparePeriod ? null : variantControl
+        }
         onSelect={(time) => onSelectDay(dayKey(time))}
       />
       {comparePeriod ? (
         <Tabs className="db-mode" value={mode} onValueChange={onMode}>
           <div className="db-sectionline">
-            <TabsList aria-label="Daily brief view">
-              <TabsTrigger value="overview">
-                <LayoutGrid />
-                Day at a glance
-              </TabsTrigger>
-              <TabsTrigger value="variants">
-                <GitCompareArrows />
-                Compare variants
-              </TabsTrigger>
-            </TabsList>
-            {!phone && mode === "overview" && status}
+            <div className="db-view-pill">
+              <TabsList aria-label="Overview view">
+                <TabsTrigger
+                  value="overview"
+                  aria-label={single ? "Day at a glance" : "Period at a glance"}
+                >
+                  <LayoutGrid />
+                  {phone
+                    ? "At a glance"
+                    : single
+                      ? "Day at a glance"
+                      : "Period at a glance"}
+                </TabsTrigger>
+                <TabsTrigger value="variants">
+                  <GitCompareArrows />
+                  Compare variants
+                </TabsTrigger>
+              </TabsList>
+              {edit}
+            </div>
           </div>
           <TabsContent value="overview">{overview}</TabsContent>
           <TabsContent value="variants" className="pa-analysis">
             <VariantComparison
               data={comparison}
-              dayLabel={shortDate.format(selected)}
+              dayLabel={single ? shortDate.format(period.end) : undefined}
             />
           </TabsContent>
         </Tabs>
       ) : (
         <>
           <div className="db-sectionline">
-            <h2>Day at a glance</h2>
-            {!phone && status}
+            <h2>{single ? "Day at a glance" : "Period at a glance"}</h2>
+            {edit}
           </div>
           {overview}
         </>

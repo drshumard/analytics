@@ -8,6 +8,9 @@ import { NewQuery, EntryEditor, FormulaEditor, MetricSettings } from "./v4/Admin
 import { lazy, Suspense } from "react";
 const Conversation = lazy(() => import("./v4/Conversation"));
 import Daybook from "./v4/Daybook";
+import OverviewCardsEditor from "./v4/OverviewCardsEditor";
+import { overviewCatalog, overviewSelection, overviewSummaries } from "./overview-cards.js";
+import { createFormulaEvaluator, formulaReferences } from "./metric-formulas.js";
 import Analysis from "./v4/Analysis";
 import Records from "./v4/Records";
 import { Workspace, pageName } from "./v4/Workspace";
@@ -18,7 +21,7 @@ import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
 import "./v4/theme.css";
 import { buildVariantComparison } from "./variant-comparison-data.js";
 import { AD_LINK_CLICKS, TRACKED_VISITORS, trafficMetricLabel } from "./traffic-metrics.js";
-import { DAY, dayTime, periodLabel, reportingDays, reportingWindow, summarizeMetricDays } from "./reporting-period.js";
+import { DAY, dayKey, dayTime, periodLabel, reportingDays, reportingWindow, summarizeMetricDays } from "./reporting-period.js";
 import { Button as PanelButton } from "@/components/ui/button";
 import { Input as PanelInput } from "@/components/ui/input";
 import { Checkbox as PanelCheckbox } from "@/components/ui/checkbox";
@@ -79,7 +82,7 @@ const readChatUiState = (...keys) => {
 
 const getAuthHeaders = async (funnel = getActiveFunnel(), expectedUserId) => {
   const { data: { session } } = await supabase.auth.getSession();
-  if (expectedUserId && session?.user?.id !== expectedUserId) throw new Error("The chat session has changed.");
+  if (expectedUserId && session?.user?.id !== expectedUserId) throw new Error("Your signed-in account has changed. Please try again.");
   const headers = { "Content-Type": "application/json", "X-Funnel": funnel };
   if (session?.access_token) headers["Authorization"] = `Bearer ${session.access_token}`;
   return headers;
@@ -442,7 +445,7 @@ const summaryMetricOptions = () => [
   ] : []),
   { key: "total_purchases", label: "Total Purchases (alt)", defaultFormat: "number" },
 ];
-const evalFormula = (f, row, ctx = {}) => { try { let e = f.trim(); for (const k of MK) e = e.replace(new RegExp(`\\b${k}\\b`, "gi"), String(Number(row[k]) || 0)); for (const [k, v] of Object.entries(ctx)) e = e.replace(new RegExp(`\\b${k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, "gi"), String(Number(v) || 0)); if (/[^0-9+\-*/().%\s]/.test(e)) return null; e = e.replace(/[_%]/g, m => m === '%' ? '/100*' : ''); const r = Function('"use strict"; return (' + e + ")")(); return isFinite(r) ? Math.round(r * 100) / 100 : null; } catch { return null; } };
+const evalFormula = createFormulaEvaluator(MK);
 const fmtVal = (v, fmt) => v == null ? "\u2014" : fmt === "percent" ? `${v}%` : fmt === "currency" ? `$${v.toLocaleString("en-US", { minimumFractionDigits: 2 })}` : v.toLocaleString("en-US", { maximumFractionDigits: 2 });
 
 // Fields that have no A/B dimension \u2014 FB reports spend and reg-page link clicks
@@ -473,8 +476,7 @@ const evalAllCustoms = (customs, row) => {
     // Check if this formula references other custom metric names
     for (const other of customs) {
       if (other.name === cm.name) continue;
-      const re = new RegExp(`\\b${other.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, "i");
-      if (re.test(cm.formula)) {
+      if (formulaReferences(cm.formula, other.name)) {
         if (!visit(other)) return false; // circular dep
       }
     }
@@ -537,12 +539,34 @@ function initialPage() {
 function initialBriefMode() {
   return new URLSearchParams(location.search).get("compare") === "variants" ? "variants" : "overview";
 }
-function initialDay() {
-  const iso = new URLSearchParams(location.search).get("day");
+function fromIsoDay(iso) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(iso || "")) return null;
-  const [year,month,day] = iso.split("-");
-  const value = month + "/" + day + "/" + year;
-  return new Date(dayTime(value)).toISOString().slice(0,10) === iso ? value : null;
+  const [year, month, day] = iso.split("-").map(Number);
+  const time = Date.UTC(year, month - 1, day);
+  return new Date(time).toISOString().slice(0, 10) === iso ? time : null;
+}
+
+function pickerDay(time) {
+  const day = new Date(time);
+  return new Date(day.getUTCFullYear(), day.getUTCMonth(), day.getUTCDate(), 12);
+}
+
+function initialDay() {
+  const time = fromIsoDay(new URLSearchParams(location.search).get("day"));
+  return time === null ? null : dayKey(time);
+}
+
+function initialOverviewScope() {
+  const query = new URLSearchParams(location.search);
+  const filter = query.get("period");
+  if (["7", "30", "month", "mtd", "qtd", "ytd"].includes(filter)) return { filter };
+  if (filter === "custom") {
+    const start = fromIsoDay(query.get("from")), end = fromIsoDay(query.get("to"));
+    if (start !== null && end !== null && start <= end && end <= dayTime(getLADate())) {
+      return { filter, range: [pickerDay(start), pickerDay(end)] };
+    }
+  }
+  return { filter: "day" };
 }
 
 export default function App() {
@@ -552,6 +576,8 @@ export default function App() {
   const quickChatTriggerRef = useRef(null);
   const [selectedDay, setSelectedDay] = useState(initialDay);
   const [briefMode, setBriefMode] = useState(initialBriefMode);
+  const [overviewScope, setOverviewScope] = useState(initialOverviewScope);
+  const overviewFilter = overviewScope.filter;
   const [leadingMetric, setLeadingMetric] = useState(null);
   const [analysisMetricKey, setAnalysisMetricKey] = useState(null);
   const archivePosition = useRef({});
@@ -646,6 +672,10 @@ export default function App() {
   const [lensEditing, setLensEditing] = useState(null); // null | { id?, name, metrics }
   const [summaryCards, setSummaryCards] = useState(DEFAULT_SUMMARY_CARDS);
   const [summaryEditorOpen, setSummaryEditorOpen] = useState(false);
+  const [overviewPreferences, setOverviewPreferences] = useState({});
+  const [overviewEditorScope, setOverviewEditorScope] = useState(null);
+  const overviewSaveVersions = useRef(new Map());
+  const overviewUserScope = JSON.stringify([session?.user?.id, activeFunnel]);
   const activeLens = (() => {
     const found = lenses.find(l => l.id === activeLensId);
     if (found) return found;
@@ -771,15 +801,36 @@ export default function App() {
   const flash = useCallback((msg, type = "ok") => { if (tt.current) clearTimeout(tt.current); setToast({ msg, type }); tt.current = setTimeout(() => setToast(null), 3000); }, []);
 
   const dataRequestRef = useRef(null);
+  const historyPages = useRef(null);
   const loadData = useCallback(async (poll = false) => {
     if (poll && dataRequestRef.current) return;
     const request = Symbol();
     dataRequestRef.current = request;
     try {
-      const [mRes, cRes] = await Promise.all([api.getMetrics(400, 0), api.getCustomMetrics()]);
+      const pageSize = 400;
+      const [mRes, cRes] = await Promise.all([api.getMetrics(pageSize, 0), api.getCustomMetrics()]);
       if (dataRequestRef.current !== request) return;
+      const recent = mRes.data || [];
+      const total = mRes.total ?? recent.length;
+      const boundary = recent.at(-1)?.date;
+      let older = [];
+      if (poll && historyPages.current?.boundary === boundary && historyPages.current?.total === total) {
+        older = historyPages.current.older;
+      } else {
+        for (let offset = recent.length; offset < total;) {
+          const next = await api.getMetrics(pageSize, offset);
+          if (dataRequestRef.current !== request) return;
+          if (!next.data?.length) break;
+          older.push(...next.data);
+          offset += next.data.length;
+        }
+      }
+      // A new day can arrive between page reads. Deduplicate and refresh the tail
+      // on the next poll if the resulting snapshot has fewer distinct dates.
+      const allDays = new Map([...recent, ...older].map(row => [row.date, row]));
+      historyPages.current = allDays.size === total ? { boundary, total, older } : null;
       setDataError(false);
-      setMetrics(mRes.data || []);
+      setMetrics([...allDays.values()]);
       setCustoms(cRes.data || []);
     } catch (e) {
       if (dataRequestRef.current !== request) return;
@@ -798,19 +849,19 @@ export default function App() {
   useEffect(() => {
     supabase.auth.getSession().then(({ data: { session: s } }) => {
       setSession(s);
-      if (s) fetchRole(s.access_token);
+      if (s) fetchRole(s.access_token, s.user.id);
       else setAuthLoading(false);
     });
     const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, s) => {
       if (_event === "PASSWORD_RECOVERY") setRecoveryMode(true);
       setSession(s);
-      if (s) fetchRole(s.access_token);
-      else { roleRequestRef.current += 1; setUserRole(null); setAuthLoading(false); }
+      if (s) fetchRole(s.access_token, s.user.id);
+      else { roleRequestRef.current += 1; setOverviewEditorScope(null); setUserRole(null); setAuthLoading(false); }
     });
     return () => subscription.unsubscribe();
   }, []);
 
-  const fetchRole = async (token) => {
+  const fetchRole = async (token, userId = session?.user?.id) => {
     const request = ++roleRequestRef.current;
     const superseded = () => request !== roleRequestRef.current;
     try {
@@ -850,6 +901,8 @@ export default function App() {
 
 
       // ── Step 2: Now safely call /api/me with a valid funnel ─────────
+      const prefScope = JSON.stringify([userId, active]);
+      const overviewVersion = overviewSaveVersions.current.get(prefScope);
       const res = await fetch(`${API_BASE}/api/me`, {
         headers: { Authorization: `Bearer ${token}`, "X-Funnel": active },
       });
@@ -858,6 +911,10 @@ export default function App() {
         const data = await res.json();
         if (superseded()) return;
         setUserRole(data.role || "viewer");
+        if (overviewSaveVersions.current.get(prefScope) === overviewVersion) {
+          const keys = data.preferences?.overview_cards;
+          setOverviewPreferences(prev => ({ ...prev, [prefScope]: Array.isArray(keys) ? keys : null }));
+        }
         if (data.preferences?.default_lens_id) setActiveLensId(data.preferences.default_lens_id);
         if (data.preferences?.col_order) setColOrder(data.preferences.col_order);
         else if (data.default_col_order) setColOrder(data.default_col_order);
@@ -880,6 +937,7 @@ export default function App() {
     if (!allowedFunnels.includes(f)) return;
     roleRequestRef.current += 1;
     dataRequestRef.current = null;
+    historyPages.current = null;
     lensRequestRef.current = null;
     setLoading(true);
     setMetrics([]);
@@ -907,10 +965,12 @@ export default function App() {
     setActiveFunnelState(f);
     setBriefMode("overview");
     setSelectedDay(null);
+    setOverviewScope({ filter: "day" });
     setLeadingMetric(null);
     setAnalysisMetricKey(null);
     archivePosition.current = {};
     setSummaryCards(DEFAULT_SUMMARY_CARDS);
+    setOverviewEditorScope(null);
   }, [activeFunnel, allowedFunnels]);
 
   const isAdmin = userRole === "admin";
@@ -1188,16 +1248,22 @@ export default function App() {
   // that bucket's counts over the row — no refetch, no flicker. Custom metrics
   // then evaluate against the selected variant's own numbers (e.g. attendance %
   // = attended_A / registrations_A). 'all' uses the row as-is.
-  const viewMetrics = variantFilter === "all"
+  const viewMetrics = useMemo(() => variantFilter === "all"
     ? metrics
     : metrics.map(row => {
       const bucket = row.variants?.[variantFilter];
       // A metric without variant attribution has no reportable value.
       const values = Object.fromEntries(MK.map(key => [key, bucket?.[key] ?? null]));
       return { ...row, ...values };
-    });
+    }), [metrics, variantFilter, activeFunnel, FUNNEL_EVENTS, FUNNEL_SOURCES, FUNNEL_MILESTONES]);
 
   const today = getLADate();
+  const todayTime = dayTime(today);
+  const firstDay = metrics.length ? Math.min(todayTime, dayTime(metrics.at(-1).date)) : todayTime;
+  const visibleDay = Math.max(firstDay, Math.min(todayTime, dayTime(selectedDay || today)));
+  const overviewPeriod = overviewFilter === "day"
+    ? reportingWindow("custom", [pickerDay(visibleDay), pickerDay(visibleDay)], today)
+    : reportingWindow(overviewFilter === "month" ? "mtd" : overviewFilter, overviewScope.range ?? [], today, metrics);
   // The opening views have their own defaults until someone chooses a period.
   const dateFilter = reportScope?.filter ?? "30";
   const dateRange = reportScope?.range ?? [null, null];
@@ -1218,6 +1284,14 @@ export default function App() {
   }), [activeFunnel, metrics, abTestStart, summaryCards, customs]);
   const comparisonData = useMemo(() => showingComparison ? comparePeriod(reportPeriod, selectedDates) : null,
     [showingComparison, comparePeriod, reportPeriod.start, reportPeriod.end, reportPeriod.today, selectedDates]);
+  const overviewOptions = useMemo(() => overviewCatalog(buildColList(), customs, MK),
+    [buildColList, customs, activeFunnel, FUNNEL_EVENTS, FUNNEL_SOURCES, FUNNEL_MILESTONES]);
+  const metricByKey = useMemo(() => new Map(overviewOptions.map(metric => [metric.key, metric])), [overviewOptions]);
+  const chosenOverviewCards = useMemo(() => overviewSelection(overviewOptions, FUNNEL_EVENTS, overviewPreferences[overviewUserScope]),
+    [overviewOptions, FUNNEL_EVENTS, overviewPreferences, overviewUserScope]);
+  const headlineCards = useMemo(() => view === "dash" && (!splitOn || briefMode === "overview")
+    ? overviewSummaries(chosenOverviewCards, viewMetrics, overviewPeriod, inVariantView) : [],
+    [view, briefMode, splitOn, chosenOverviewCards, viewMetrics, overviewPeriod.start, overviewPeriod.end, overviewPeriod.today, inVariantView]);
   const dayPairs = showingTrends ? reportingDays(viewMetrics, selectedDates, reportPeriod) : [];
   const effectiveRows = dayPairs.filter(d => d.row).map(d => d.row).reverse();
 
@@ -1252,6 +1326,17 @@ export default function App() {
 
   useEffect(() => { clearSelection(); }, [activeFunnel, clearSelection]);
 
+  const saveOverviewCards = async (keys) => {
+    const headers = await getAuthHeaders(activeFunnel, session.user.id);
+    const result = await fetch(`${API_BASE}/api/me/preferences`, {
+      method: "PUT", headers, body: JSON.stringify({ preferences: { overview_cards: keys } }),
+    });
+    if (!result.ok) throw new Error("Your cards could not be saved. Try again.");
+    overviewSaveVersions.current.set(overviewUserScope, (overviewSaveVersions.current.get(overviewUserScope) || 0) + 1);
+    setOverviewPreferences(prev => ({ ...prev, [overviewUserScope]: keys }));
+    setOverviewEditorScope(current => current === overviewUserScope ? null : current);
+  };
+
   const saveSummaryCards = async (cards) => {
     const headers = await getAuthHeaders();
     const result = await fetch(`${API_BASE}/api/me/preferences`, {
@@ -1265,6 +1350,7 @@ export default function App() {
 
   const formatSummaryVal = (val, format) => {
     if (format === "currency") return val.toLocaleString("en-US", { style: "currency", currency: "USD" });
+    if (format === "percent") return fmtVal(val, "percent");
     if (format === "decimal") return val.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
     return val.toLocaleString("en-US", { maximumFractionDigits: 1 });
   };
@@ -1292,7 +1378,7 @@ export default function App() {
   };
 
   useEffect(() => {
-    const restore = () => { setView(initialPage()); setSelectedDay(initialDay()); setBriefMode(initialBriefMode()); setLeadingMetric(null); };
+    const restore = () => { setView(initialPage()); setSelectedDay(initialDay()); setBriefMode(initialBriefMode()); setOverviewScope(initialOverviewScope()); setLeadingMetric(null); };
     window.addEventListener("popstate", restore);
     return () => window.removeEventListener("popstate", restore);
   }, []);
@@ -1305,7 +1391,14 @@ export default function App() {
     else url.searchParams.set("view", requested);
     if (view === "dash" && splitOn && briefMode === "variants") url.searchParams.set("compare", "variants");
     else url.searchParams.delete("compare");
-    if (selectedDay && view === "dash") {
+    if (view === "dash" && overviewFilter !== "day") url.searchParams.set("period", overviewFilter);
+    else url.searchParams.delete("period");
+    for (const [index, key] of ["from", "to"].entries()) {
+      if (view === "dash" && overviewFilter === "custom") {
+        url.searchParams.set(key, new Date(dayTime(overviewScope.range[index])).toISOString().slice(0, 10));
+      } else url.searchParams.delete(key);
+    }
+    if (selectedDay && view === "dash" && overviewFilter === "day") {
       const [m,d,y] = selectedDay.split("/");
       url.searchParams.set("day", y + "-" + m + "-" + d);
     } else url.searchParams.delete("day");
@@ -1314,7 +1407,7 @@ export default function App() {
       else history.pushState(null, "", url);
     }
     document.title = (pageName(view) || "Performance") + " · Shumard Analytics";
-  }, [view, selectedDay, briefMode, splitOn, session, authLoading, recoveryMode]);
+  }, [view, selectedDay, briefMode, splitOn, overviewScope, session, authLoading, recoveryMode]);
   if (authLoading || (session && loading && !recoveryMode)) return <FullScreenLoading label="Loading workspace…" />;
   if (!session || recoveryMode) return <>
     <Access recovery={!!session && recoveryMode} invite={LANDED_FROM_INVITE}
@@ -1329,20 +1422,18 @@ export default function App() {
   </>;
 
   const visibleMetricColumns = orderedCols.filter(c => (c.type === "base" ? isColVisible(c.key) : true) && !isHiddenInVariant(c));
-  const recordValue = (column, row, customValues) => {
-    if (column.type === "custom") return noVariantSpend(row) && formulaUsesUnsplittable(column.cm.formula)
-      ? unavailableMetric : fmtVal(customValues[column.cm.name], column.cm.format);
-    if (column.key === "fb_spend") return row.fb_spend == null
-      ? unavailableMetric : "$" + (Number(row.fb_spend) || 0).toLocaleString("en-US", { minimumFractionDigits: 2 });
-    if ((column.key === "reg_page_visits" || (column.key === "fb_link_clicks" && inVariantView)) && row[column.key] == null) return unavailableMetric;
-    return row[column.key] == null ? unavailableMetric : Number(row[column.key]).toLocaleString();
-  };
-
-  const recordValues = (row, columns = visibleMetricColumns) => {
-    const customValues = columns.some(c => c.type === "custom") ? evalAllCustoms(customs, row) : {};
-    return Object.fromEntries(columns.map(c => [c.key, recordValue(c, row, customValues)]));
-  };
-
+  const namedMetric = name => customs.find(metric => metric.name.trim().toLowerCase() === name);
+  const cpaMetric = namedMetric("cpa") || namedMetric("cost per acquisition");
+  const pinnedColumns = [
+    { key: "total_purchases", label: "Total Purchases", type: "base" },
+    cpaMetric ? { key: `cm:${cpaMetric.id}`, label: "CPA", type: "custom", cm: cpaMetric }
+      : { key: "derived:cpa", label: "CPA", type: "derived" },
+  ];
+  const recordValues = (row, columns = visibleMetricColumns) => Object.fromEntries(columns.map(column => {
+    const metric = metricByKey.get(column.key === "purchases" ? "total_purchases" : column.key);
+    const value = metric?.getValue(row);
+    return [column.key, value == null ? unavailableMetric : metric.formatValue(value)];
+  }));
 
   const navigateTo = (id) => {
     reportDetailRequest.current += 1;
@@ -1373,24 +1464,39 @@ export default function App() {
   const openDay = (date, metric = null) => {
     setBriefMode("overview");
     setSelectedDay(date);
+    setOverviewScope({ filter: "day" });
     setLeadingMetric(metric);
     navigateTo("dash");
   };
-  function analyzeTrend(key, date) {
-    const end = dayTime(date);
-    const toPickerDate = time => {
-      const day = new Date(time);
-      return new Date(day.getUTCFullYear(), day.getUTCMonth(), day.getUTCDate());
-    };
-    changeReportScope("custom", [toPickerDate(end - 13 * DAY), toPickerDate(end)]);
+  function changeOverviewPeriod(filter, range) {
+    setOverviewScope({ filter, range });
+    setLeadingMetric(null);
+  }
+  function analyzeTrend(key, date, period) {
+    const end = period?.end ?? dayTime(date);
+    changeReportScope("custom", [pickerDay(period?.start ?? end - 13 * DAY), pickerDay(end)]);
     setAnalysisMode("trends");
     setAnalysisMetricKey(key === "total_purchases" ? "purchases" : key);
     navigateTo("analysis");
   }
-  const analysisCards = [...summaryCards];
-  if (analysisMetricKey && !analysisCards.some(c => c.key === analysisMetricKey)) {
-    const metric = summaryMetricOptions().find(m => m.key === analysisMetricKey);
-    if (metric) analysisCards.unshift({ key: metric.key, label: metric.label, agg: "total", format: metric.defaultFormat });
+  function openOverviewRecords(period) {
+    if (Number.isFinite(period?.start) && Number.isFinite(period?.end)) {
+      changeReportScope("custom", [pickerDay(period.start), pickerDay(period.end)]);
+    }
+    navigateTo("records");
+  }
+
+  const analysisMetrics = showingTrends
+    ? summaryCards.filter(card => !cardHiddenInVariant(card)).map(buildSummaryMetric) : [];
+  if (showingTrends && analysisMetricKey && !selectedDates.size) {
+    const key = analysisMetricKey === "purchases" ? "total_purchases" : analysisMetricKey;
+    const source = metricByKey.get(key);
+    const index = analysisMetrics.findIndex(metric => metric.key === analysisMetricKey);
+    if (source && (index < 0 || source.agg === "formula")) {
+      const [metric] = overviewSummaries([source], viewMetrics, reportPeriod, inVariantView);
+      if (index < 0) analysisMetrics.unshift(metric);
+      else analysisMetrics[index] = metric;
+    }
   }
   const editDay = row => { setEditRow(metrics.find(original => original.date === row.date) || row); setView("entry"); };
   const variants = ["all","A","B",...(metrics.some(row => row.variants?.C && Object.values(row.variants.C).some(n => Number(n) > 0)) ? ["C"] : []),"undetected"];
@@ -1408,13 +1514,15 @@ export default function App() {
       actions={accountActions} quickOpen={quickInsightsOpen} onQuick={event => {quickChatTriggerRef.current=event.currentTarget;setQuickInsightsOpen(true);}} onRefresh={refreshWebhook}>
     {dataError && ["dash","records","analysis"].includes(view) && <div role="alert" className="v4-load-error">Daily metrics could not be refreshed. <button onClick={() => loadData()}>Try again</button></div>}
     {view === "dash" && <Daybook key={activeFunnel} rows={viewMetrics} today={today} mode={briefMode} onMode={setBriefMode} comparePeriod={splitOn ? comparePeriod : null} columns={dayColumns} getValues={recordValues}
-      events={FUNNEL_META[activeFunnel]?.events ?? FUNNEL_EVENTS} activeFunnel={activeFunnel} selectedDay={selectedDay} onSelectDay={date => { setSelectedDay(date); setLeadingMetric(null); }} initialMetricKey={leadingMetric?.key} leadingMetric={leadingMetric}
-      onOpenRecords={() => navigateTo("records")} onOpenAnalysis={analyzeTrend} onEditDay={editDay} isAdmin={isAdmin} variantControl={variantControl} />}
-    {view === "records" && <Records archivePosition={archivePosition} rows={tableRows} today={today} columns={visibleMetricColumns} getValues={recordValues}
+      period={overviewPeriod} periodFilter={overviewFilter} onPeriodChange={changeOverviewPeriod}
+      headlineCards={headlineCards} getCardValue={(card, row) => card.getValue(row)} onEditCards={() => setOverviewEditorScope(overviewUserScope)}
+      events={FUNNEL_META[activeFunnel]?.events ?? FUNNEL_EVENTS} activeFunnel={activeFunnel} selectedDay={selectedDay} onSelectDay={date => { setSelectedDay(date); changeOverviewPeriod("day"); }} initialMetricKey={leadingMetric?.key} leadingMetric={leadingMetric}
+      onOpenRecords={openOverviewRecords} onOpenAnalysis={analyzeTrend} onEditDay={editDay} isAdmin={isAdmin} variantControl={variantControl} />}
+    {view === "records" && <Records archivePosition={archivePosition} rows={tableRows} today={today} columns={visibleMetricColumns} pinnedColumns={pinnedColumns} getValues={recordValues}
       selectedDates={selectedDates} onSelect={toggleRowSelection} onClear={clearSelection} onAnalyze={() => navigateTo("analysis")}
       onOpenDay={openDay} onEdit={editDay} onFinalize={finalizeDay} onDelete={setDelConfirm} onRecalculate={recalcSpend}
       isAdmin={isAdmin} spendStart={spendStart} controls={<>{periodControl}{variantControl}{lensControl}</>} />}
-    {view === "analysis" && <Analysis key={activeFunnel} initialMetricKey={analysisMetricKey} metrics={showingTrends ? analysisCards.filter(c => !cardHiddenInVariant(c)).map(buildSummaryMetric) : []}
+    {view === "analysis" && <Analysis key={activeFunnel} initialMetricKey={analysisMetricKey} metrics={analysisMetrics}
       rows={effectiveRows} events={FUNNEL_META[activeFunnel]?.events ?? FUNNEL_EVENTS} period={reportPeriod} selection={selectedDates.size}
       formatValue={formatSummaryVal} onEdit={() => setSummaryEditorOpen(true)} onOpenDay={openDay} compareData={comparisonData}
       mode={comparingVariants ? "variants" : "trends"} onMode={setAnalysisMode} splitOn={splitOn}
@@ -1455,6 +1563,8 @@ export default function App() {
       {colEditorOpen && <ColumnEditor columns={orderedCols.filter(c => c.type !== "base" || isColVisible(c.key))} isAdmin={isAdmin} onSave={async (keys, close = true) => { await saveColOrder(keys); if (close) setColEditorOpen(false); }} onCancel={() => setColEditorOpen(false)} />}
       {crmContact && <CrmContactModal contact={crmContact} tab={crmContactTab} setTab={setCrmContactTab} onClose={() => setCrmContact(null)} isAdmin={isAdmin} onLink={linkSaleToRegistrant} />}
       {emailDrill && <EmailDrillModal drill={emailDrill} loading={emailDrillLoading} onClose={closeEmailDrill} onOpenContact={(idf) => { setEmailDrill(null); openCrmContact({ email: idf }); }} />}
+      {overviewEditorScope === overviewUserScope && <OverviewCardsEditor key={overviewUserScope} catalog={overviewOptions} selected={chosenOverviewCards}
+        onSave={saveOverviewCards} onCancel={() => setOverviewEditorScope(null)} />}
       {summaryEditorOpen && <SummaryEditor cards={summaryCards} customs={customs} onSave={saveSummaryCards} onCancel={() => setSummaryEditorOpen(false)} />}
       {salesEditorOpen && <SalesPagesModal flash={flash} onClose={() => setSalesEditorOpen(false)} onSaved={() => { setSalesPages(null); setCrmSalesPage(""); }} />}
       {toast && (<div className="fi toast-el" role={toast.type === "ok" ? "status" : "alert"} aria-live="polite" style={{ ...S.toast, borderLeft: `3px solid ${toast.type === "ok" ? "#0A7F43" : "#B42318"}` }}><I d={toast.type === "ok" ? "M20 6L9 17l-5-5" : "M12 2a10 10 0 100 20 10 10 0 000-20zM12 8v4M12 16h.01"} size={16} stroke={toast.type === "ok" ? "#0A7F43" : "#B42318"} sw={2.2} />{toast.msg}</div>)}

@@ -173,21 +173,6 @@
   font-size: 1rem;
   letter-spacing: -0.036em;
 }
-.db-progress {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.4375rem;
-  font-size: 0.78rem;
-  font-weight: 500;
-  color: #4e5664;
-}
-.db-progress > span {
-  width: 0.4375rem;
-  height: 0.4375rem;
-  border-radius: 50%;
-  background: #128159;
-  box-shadow: 0 0 0 3px #e7f5ee;
-}
 
 .db-metrics {
   display: grid;
@@ -279,10 +264,7 @@
   background: var(--db-blue);
 }
 .db-kpi-note {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 0.25rem;
+  display: block;
   color: var(--db-muted);
   font-size: 0.7656rem;
   line-height: 1.35;
@@ -292,6 +274,9 @@
   color: #434a58;
 }
 .db-kpi-note svg {
+  display: inline;
+  vertical-align: -0.14em;
+  margin-right: 3px;
   width: 0.8125rem;
   height: 0.8125rem;
 }
@@ -699,9 +684,6 @@
     font-size: 12px;
   }
   .db-days {
-    position: sticky;
-    top: 0;
-    z-index: 4;
     display: grid;
     grid-template-columns: 44px minmax(0, 1fr) 44px;
     align-items: center;
@@ -742,20 +724,6 @@
     font-size: 11px;
     font-weight: 450;
     line-height: 1.2;
-  }
-  .db-jump-meta .db-progress {
-    gap: 4px;
-    font-size: inherit;
-    line-height: inherit;
-  }
-  .db-jump-meta .db-progress > span {
-    width: 5px;
-    height: 5px;
-    box-shadow: none;
-  }
-  .db-jump-meta .db-progress + span::before {
-    content: "·";
-    margin-right: 5px;
   }
   .db-sectionline,
   .db-mode .db-sectionline {
@@ -900,7 +868,6 @@
   }
   .db-dow,
   .db-today,
-  .db-progress,
   .db-kpi-note,
   .db-chart-grid b,
   .db-x-axis,
@@ -910,5 +877,326 @@
   }
   .db-bar {
     max-width: 3.5rem;
+  }
+}
+
+.db-mast {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+}
+.db-mast-tools:empty {
+  display: none;
+}
+.db-period-picker {
+  display: inline-flex;
+  align-items: stretch;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 8px;
+  background: #f2f3f6;
+}
+.db-period-picker button {
+  min-width: 0;
+  gap: 3px;
+  padding-inline: 0.8rem;
+  border-radius: 6px;
+  color: #555e6e;
+  font-size: max(12px, 0.82rem);
+  white-space: nowrap;
+}
+.db-period-picker button[aria-pressed="true"] {
+  background: #fff;
+  color: #202736;
+  box-shadow: 0 1px 3px #26345226;
+}
+.db-period-picker button svg {
+  width: 12px;
+  height: 12px;
+}
+.db-period-pop {
+  width: min(288px, calc(100vw - 20px));
+  padding: 6px;
+}
+.db-period-pop > button {
+  width: 100%;
+  justify-content: flex-start;
+  gap: 6px;
+}
+.db-period-pop > button small {
+  margin-left: auto;
+  color: #596474;
+  font-size: 11px;
+}
+.db-period-pop > button[aria-pressed="true"] {
+  background: #eff2ff;
+  color: #29459d;
+}
+.db-period-pop .db-custom-trigger {
+  margin-top: 4px;
+}
+.db-custom-trigger svg {
+  margin-left: auto;
+}
+.db-period-pop form {
+  display: grid;
+  gap: 9px;
+  padding: 10px 6px 4px;
+  border-top: 1px solid #e3e6ec;
+}
+.db-period-pop label {
+  display: grid;
+  gap: 4px;
+  color: #404957;
+  font-size: 12px;
+}
+.db-period-pop input {
+  width: 100%;
+  min-width: 0;
+}
+.db-no-cards {
+  padding: 12px;
+  margin: 0;
+  color: #525d6e;
+  background: #f7f8fa;
+  border-radius: 8px;
+  font-size: 13px;
+}
+.db-panels.db-events-only {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-areas: "events";
+}
+.db-bars,
+.db-x-axis {
+  grid-template-columns: repeat(var(--db-bin-count), minmax(0, 1fr));
+}
+.db-bars .db-bar,
+.db-bars .db-bar-gap {
+  position: absolute;
+}
+.db-x-axis > :first-child {
+  justify-self: start;
+}
+.db-x-axis > :last-child {
+  justify-self: end;
+}
+.db-sectionline .db-edit-cards {
+  margin-left: auto;
+}
+.db-period-records {
+  border-top: 1px solid var(--db-line);
+}
+.db-period-record-head,
+.db-period-records > button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  padding: 9px 14px;
+  text-align: left;
+  font-size: max(12px, 0.875rem);
+}
+.db-period-record-head {
+  color: var(--db-muted);
+  background: #fafbfc;
+}
+.db-period-records > button:hover {
+  background: var(--db-tint);
+}
+.db-period-records > button + button {
+  border-top: 1px solid #edf0f3;
+}
+.db-period-records > button > :last-child {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+@media (min-width: 736px) {
+  .db-kpi:nth-child(4n + 1) {
+    border-left: 0;
+  }
+  .db-kpi:nth-child(n + 5) {
+    border-top: 1px solid #e5e7ed;
+  }
+}
+@media (max-width: 950px) and (min-width: 736px) {
+  .db-mast {
+    column-gap: 6px;
+  }
+  .db-period-picker button {
+    padding-inline: 7px;
+  }
+  .db-mast-tools {
+    gap: 4px;
+  }
+}
+@media (max-width: 735px) {
+  .db-mast {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-rows: 44px 48px;
+    row-gap: 3px;
+  }
+  .db-mast-tools {
+    grid-area: 1 / 2;
+  }
+  .db-period-picker {
+    grid-area: 2 / 1 / 3 / -1;
+    display: grid;
+    grid-template-columns:
+      minmax(44px, 0.8fr) 1fr 1fr minmax(66px, 1.27fr)
+      minmax(53px, 0.95fr);
+    align-self: stretch;
+    gap: 0;
+  }
+  .db-period-picker button {
+    padding-inline: 1px;
+    min-height: 44px;
+  }
+  .db-period-pop > button,
+  .db-period-pop form button,
+  .db-period-pop input {
+    min-height: 44px;
+  }
+  .db-period-pop input {
+    font-size: 16px;
+  }
+  .db-range-span {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 7px;
+    min-height: 34px;
+    padding: 3px 6px;
+    border: 1px solid var(--db-line);
+    border-radius: 9px;
+    color: var(--db-ink);
+    background: #fff;
+    text-align: center;
+    line-height: 1.3;
+    font-size: 13px;
+  }
+  .db-range-span small {
+    color: var(--db-muted);
+    font-size: 11px;
+  }
+  .db-mode .db-sectionline [role="tab"] {
+    font-size: 12px;
+    gap: 3px;
+    padding-inline: 2px;
+  }
+  .db-mode .db-sectionline [role="tab"] svg {
+    display: none;
+  }
+  .db-edit-cards {
+    padding-inline: 6px;
+    min-height: 44px;
+    min-width: 44px;
+    gap: 4px;
+    font-size: 12px;
+  }
+  .db-edit-cards svg {
+    width: 13px;
+    height: 13px;
+  }
+  .db-period-records > button {
+    min-height: 44px;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .db-period-picker button {
+    transition:
+      background-color 130ms ease,
+      color 130ms ease;
+  }
+}
+
+.db-view-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 8px;
+  background: #f2f3f6;
+}
+.db-view-pill [role="tablist"] {
+  height: auto;
+  padding: 0;
+  background: transparent;
+}
+.db-view-pill [role="tab"],
+.db-view-pill .db-edit-cards {
+  min-height: max(27px, 2rem);
+}
+.db-view-pill .db-edit-cards {
+  margin-left: 2px;
+  gap: 5px;
+  color: #3e4c65;
+  background: transparent;
+  border: 0;
+  box-shadow: inset 1px 0 #dce0e9;
+  border-radius: 0 6px 6px 0;
+}
+.db-view-pill .db-edit-cards:hover {
+  background: #e9ecf3;
+}
+@media (max-width: 735px) {
+  .db-view-pill {
+    width: 100%;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 81px;
+    gap: 0;
+  }
+  .db-mode .db-sectionline .db-view-pill [role="tablist"] {
+    padding: 0;
+    grid-template-columns: minmax(0, 0.84fr) minmax(0, 1.16fr);
+  }
+  .db-view-pill .db-edit-cards {
+    min-height: 44px;
+    padding-inline: 4px;
+  }
+  .db-kpi-main strong[data-long] {
+    font-size: 1.23rem;
+  }
+}
+.db-period-month-short {
+  display: none;
+}
+@media (max-width: 735px) {
+  .db-period-month-long {
+    display: none;
+  }
+  .db-period-month-short {
+    display: inline;
+  }
+}
+.db-date-track {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+}
+.db-date-track[data-open="true"] {
+  grid-template-rows: 1fr;
+  opacity: 1;
+}
+.db-date-clip {
+  min-height: 0;
+  overflow: clip;
+}
+.db-days button:focus-visible {
+  outline-offset: -3px;
+}
+@media (max-width: 735px) {
+  .db-date-rail {
+    position: sticky;
+    top: 0;
+    z-index: 4;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .db-date-track {
+    transition:
+      grid-template-rows 180ms ease,
+      opacity 140ms ease;
   }
 }

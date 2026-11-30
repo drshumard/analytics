@@ -1,0 +1,69 @@
+.overview-card-search {
+  position: relative;
+  flex: none;
+  margin: 1rem 1.25rem .5rem;
+}
+.overview-card-search > svg {
+  position: absolute;
+  left: .75rem;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 1rem;
+  height: 1rem;
+  color: #626977;
+}
+.overview-card-search input {
+  padding-left: 2.2rem;
+}
+.overview-card-options {
+  padding: 0 1.25rem .75rem;
+  max-height: 50dvh;
+  scrollbar-gutter: stable;
+}
+.overview-card-option {
+  display: flex;
+  align-items: center;
+  gap: .5rem;
+  border-bottom: 1px solid #eef0f3;
+}
+.overview-card-option label {
+  display: flex;
+  align-items: center;
+  gap: .65rem;
+  align-self: stretch;
+  min-height: max(2.65rem, 34px);
+  flex: 1;
+  cursor: pointer;
+}
+.overview-card-option label span {
+  overflow-wrap: anywhere;
+}
+.overview-card-arrows {
+  display: flex;
+  gap: .125rem;
+}
+.overview-card-arrows button {
+  width: max(1.9rem, 26px);
+  height: max(1.9rem, 26px);
+  color: #59606d;
+}
+.overview-card-arrows svg {
+  width: 1rem;
+  height: 1rem;
+}
+.overview-card-no-matches {
+  padding: 1.5rem 0;
+  color: #59606d;
+}
+.overview-card-error {
+  flex-basis: 100%;
+  color: #a52929;
+}
+@media (max-width: 660px) {
+  .overview-card-option label, .overview-card-arrows button {
+    min-height: 44px;
+  }
+  .overview-card-arrows button {
+    width: 44px;
+  }
+}

@@ -15,6 +15,7 @@ import {
   Pencil,
   RotateCw,
   Search,
+  SquareFunction,
   Trash2,
   X,
 } from "lucide-react";
@@ -46,6 +47,15 @@ const shortDate = new Intl.DateTimeFormat("en-US", {
   year: "numeric",
   timeZone: "UTC",
 });
+const monthDay = new Intl.DateTimeFormat("en-US", {
+  month: "short",
+  day: "numeric",
+  timeZone: "UTC",
+});
+const shortWeekday = new Intl.DateTimeFormat("en-US", {
+  weekday: "short",
+  timeZone: "UTC",
+});
 const longDate = new Intl.DateTimeFormat("en-US", {
   weekday: "long",
   month: "long",
@@ -66,6 +76,40 @@ const shortMetricNames = {
 
 function labelFor(column) {
   return shortMetricNames[column.key] || column.label;
+}
+
+function isCalculated(column) {
+  return column.type === "custom" || column.type === "derived";
+}
+
+function MetricHeader({ column, pin }) {
+  const calculated = isCalculated(column);
+  return (
+    <TableHead
+      scope="col"
+      className="archive-metric-cell"
+      data-pin={pin}
+      data-calculated={calculated || undefined}
+      title={calculated ? `Calculated metric · ${column.label}` : undefined}
+    >
+      <span className="archive-column-name">
+        {calculated && <SquareFunction aria-hidden="true" />}
+        {column.label}
+      </span>
+    </TableHead>
+  );
+}
+
+function MetricCell({ column, value, pin }) {
+  return (
+    <TableCell
+      className="archive-metric-cell"
+      data-pin={pin}
+      data-calculated={isCalculated(column) || undefined}
+    >
+      {value}
+    </TableCell>
+  );
 }
 
 function RecordActions({
@@ -142,7 +186,7 @@ function DayCheckbox({ row, checked, onSelect }) {
   );
 }
 
-function DateTitle({ row, onOpenDay }) {
+function DateTitle({ row, onOpenDay, inTable = false }) {
   const day = dayTime(row.date);
   return (
     <button
@@ -151,8 +195,16 @@ function DateTitle({ row, onOpenDay }) {
       onClick={() => onOpenDay(row.date)}
       aria-label={`Open ${longDate.format(day)}`}
     >
-      <span>{shortDate.format(day)}</span>
-      <small>{weekday.format(day)}</small>
+      <span className="archive-full-date">{shortDate.format(day)}</span>
+      <small className="archive-full-date">{weekday.format(day)}</small>
+      {inTable && (
+        <>
+          <span className="archive-short-date">{monthDay.format(day)}</span>
+          <small className="archive-short-date">
+            {shortWeekday.format(day)} · {new Date(day).getUTCFullYear()}
+          </small>
+        </>
+      )}
     </button>
   );
 }
@@ -161,6 +213,7 @@ export default function Records({
   rows,
   today,
   columns,
+  pinnedColumns,
   getValues,
   selectedDates,
   onSelect,
@@ -221,6 +274,16 @@ export default function Records({
     currentRows.length > 0 &&
     currentRows.every((row) => selectedDates.has(row.date));
   const someSelected = currentRows.some((row) => selectedDates.has(row.date));
+  // Lenses order the scrolling metrics. The two outcome columns keep the
+  // same trailing positions in every lens, including older purchase aliases.
+  const [purchases, cpa] = pinnedColumns;
+  const scrollingColumns = columns.filter(
+    (column) =>
+      column.key !== "purchases" &&
+      column.key !== purchases.key &&
+      column.key !== cpa.key,
+  );
+  const listColumns = [...scrollingColumns, ...pinnedColumns];
   const recordActions = {
     isAdmin,
     onOpenDay,
@@ -386,11 +449,35 @@ export default function Records({
         <div className="archive-results" ref={resultsRef} tabIndex={-1}>
           <TabsContent value="list" className="archive-panel">
             {currentRows.length > 0 ? (
-              <div className="archive-table-pane">
+              <div
+                className="archive-table-pane"
+                role="region"
+                aria-label="Daily records columns"
+                tabIndex={0}
+              >
                 <Table
                   className="archive-table"
                   aria-label="Daily performance records"
+                  style={{ "--archive-metric-count": scrollingColumns.length }}
+                  data-only-outcomes={
+                    scrollingColumns.length === 0 || undefined
+                  }
                 >
+                  <colgroup>
+                    <col className="archive-check-col" />
+                    <col className="archive-date-col" />
+                    {scrollingColumns.map((column, index) => (
+                      <col
+                        key={column.key}
+                        className={
+                          index === 0 ? "archive-first-metric-col" : undefined
+                        }
+                      />
+                    ))}
+                    <col className="archive-menu-col" />
+                    <col className="archive-purchases-col" />
+                    <col className="archive-cpa-col" />
+                  </colgroup>
                   <TableHeader>
                     <TableRow>
                       <TableHead className="archive-check-cell">
@@ -414,25 +501,19 @@ export default function Records({
                       >
                         Date
                       </TableHead>
-                      {columns.map((column, index) => (
-                        <TableHead
-                          scope="col"
-                          key={column.key}
-                          data-position={index}
-                          className="archive-metric-cell"
-                          title={column.label}
-                        >
-                          {labelFor(column)}
-                        </TableHead>
+                      {scrollingColumns.map((column) => (
+                        <MetricHeader key={column.key} column={column} />
                       ))}
                       <TableHead className="archive-menu-cell">
                         <span className="sr-only">Actions</span>
                       </TableHead>
+                      <MetricHeader column={purchases} pin="purchases" />
+                      <MetricHeader column={cpa} pin="cpa" />
                     </TableRow>
                   </TableHeader>
                   <TableBody>
                     {currentRows.map((row) => {
-                      const values = getValues(row, columns);
+                      const values = getValues(row, listColumns);
                       return (
                         <TableRow
                           key={row.date}
@@ -451,20 +532,29 @@ export default function Records({
                             <DateTitle
                               row={row}
                               onOpenDay={onOpenDay}
+                              inTable
                             />
                           </TableCell>
-                          {columns.map((column, index) => (
-                            <TableCell
+                          {scrollingColumns.map((column) => (
+                            <MetricCell
                               key={column.key}
-                              data-position={index}
-                              className="archive-metric-cell"
-                            >
-                              {values[column.key]}
-                            </TableCell>
+                              column={column}
+                              value={values[column.key]}
+                            />
                           ))}
                           <TableCell className="archive-menu-cell">
                             <RecordActions row={row} {...recordActions} />
                           </TableCell>
+                          <MetricCell
+                            column={purchases}
+                            value={values[purchases.key]}
+                            pin="purchases"
+                          />
+                          <MetricCell
+                            column={cpa}
+                            value={values[cpa.key]}
+                            pin="cpa"
+                          />
                         </TableRow>
                       );
                     })}
@@ -494,10 +584,7 @@ export default function Records({
                           checked={selectedDates.has(row.date)}
                           onSelect={selectDay}
                         />
-                        <DateTitle
-                          row={row}
-                          onOpenDay={onOpenDay}
-                        />
+                        <DateTitle row={row} onOpenDay={onOpenDay} />
                         <RecordActions row={row} {...recordActions} />
                       </div>
                       {boardColumns.length > 0 && (

@@ -40,7 +40,7 @@ const groups = [
   {
     title: "Pages",
     routes: [
-      ["dash", "Daily brief", CalendarDays],
+      ["dash", "Overview", CalendarDays],
       ["records", "Daily records", Table2],
       ["analysis", "Period analysis", ChartNoAxesCombined],
       ["chat", "Chat", MessagesSquare],

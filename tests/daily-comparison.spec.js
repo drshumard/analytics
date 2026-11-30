@@ -138,7 +138,7 @@ test("period comparison cards respond to the period and preserve independent tab
   ).toBeVisible();
 });
 
-test("the phone brief keeps date controls, two KPI columns and event order across phone widths", async ({
+test("the phone Overview keeps date controls, two KPI columns and event order across phone widths", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 320, height: 844 });

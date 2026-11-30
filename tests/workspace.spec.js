@@ -15,7 +15,7 @@ test("phone day navigation preserves missing dates, selection and browser histor
   });
   await page.goto("/");
   await expect(
-    page.getByRole("heading", { name: "Daily brief", exact: true }),
+    page.getByRole("heading", { name: "Overview", exact: true }),
   ).toBeVisible();
   const initialDate = await page
     .locator("[aria-current=date]")
@@ -30,7 +30,7 @@ test("phone day navigation preserves missing dates, selection and browser histor
   ).toHaveCount(0);
   await page.reload();
   await expect(
-    page.getByRole("heading", { name: "Daily brief", exact: true }),
+    page.getByRole("heading", { name: "Overview", exact: true }),
   ).toBeVisible();
   await page.goBack();
   await expect(
@@ -81,13 +81,13 @@ test("viewer navigation, workspace switches and recovery entry points", async ({
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto("/?role=viewer&view=query");
   await expect(
-    page.getByRole("heading", { name: "Daily brief", exact: true }),
+    page.getByRole("heading", { name: "Overview", exact: true }),
   ).toBeVisible();
   const nav = page.getByRole("button", { name: "Open navigation" });
   await nav.click();
   const menu = page.getByRole("menu");
   await expect(
-    menu.getByRole("menuitem", { name: "Daily brief" }),
+    menu.getByRole("menuitem", { name: "Overview" }),
   ).toBeVisible();
   for (const name of ["Data explorer", "Metric settings", "AI worker"]) {
     await expect(menu.getByRole("menuitem", { name })).toHaveCount(0);
@@ -113,7 +113,7 @@ test("viewer navigation, workspace switches and recovery entry points", async ({
   await expect(page.getByRole("dialog")).toHaveCount(0);
 });
 
-const primaryPages = ["Daily brief", "Daily records", "Period analysis", "Chat"];
+const primaryPages = ["Overview", "Daily records", "Period analysis", "Chat"];
 const workspacePages = ["People", "Email report", "Activity"];
 const adminPages = ["Data explorer", "Metric settings", "AI worker"];
 
@@ -122,7 +122,7 @@ for (const width of [320, 390, 768, 1024, 1280]) {
     await page.setViewportSize({ width, height: 844 });
     await page.goto("/");
     await expect(
-      page.getByRole("heading", { name: "Daily brief", exact: true }),
+      page.getByRole("heading", { name: "Overview", exact: true }),
     ).toBeVisible();
 
     const header = page.getByRole("banner");

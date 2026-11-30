@@ -184,18 +184,33 @@
   min-width: 0;
 }
 .archive-table-pane {
-  overflow: hidden;
+  overflow-x: auto;
+  scrollbar-color: #b9c0ca transparent;
   border: 1px solid var(--archive-edge);
   border-radius: 0.5625rem;
   background: #fff;
 }
-.archive-table-pane > div {
-  width: 100%;
-  overflow-x: auto;
-  scrollbar-color: #b9c0ca transparent;
+.archive-table-pane > [data-slot="table-container"] {
+  overflow: visible;
+}
+.archive-table-pane:focus-visible {
+  outline: 2px solid var(--archive-accent);
+  outline-offset: 2px;
 }
 .archive-table {
+  --check-width: 2.625rem;
+  --date-width: 9.375rem;
+  --metric-width: 8rem;
+  --menu-width: 2.75rem;
+  --purchases-width: 6rem;
+  --cpa-width: 7rem;
   width: 100%;
+  min-width: calc(
+    var(--check-width) + var(--date-width) + var(--menu-width) +
+    var(--archive-metric-count) * var(--metric-width) +
+    var(--purchases-width) + var(--cpa-width)
+  );
+  table-layout: fixed;
   border-collapse: separate;
   border-spacing: 0;
   font-size: max(12px, 0.8125rem);
@@ -211,7 +226,7 @@
   height: 2.375rem;
   background: #f7f8fa;
   color: var(--archive-muted);
-  text-align: left;
+  text-align: center;
   font-size: max(11px, 0.745rem);
   font-weight: 550;
   line-height: 1.3;
@@ -232,42 +247,77 @@
 .archive-table tr[data-state="selected"]:hover td {
   background: var(--archive-selected);
 }
-.archive-table .archive-metric-cell {
-  min-width: 6.75rem;
-  max-width: 11.5625rem;
-  text-align: right;
-}
+.archive-check-col { width: var(--check-width); }
+.archive-date-col { width: var(--date-width); }
+.archive-menu-col { width: var(--menu-width); }
+.archive-purchases-col { width: var(--purchases-width); }
+.archive-cpa-col { width: var(--cpa-width); }
+/* When a lens contains only the pinned metrics, give the date the spare space. */
+.archive-table[data-only-outcomes] .archive-date-col { width: auto; }
 .archive-table th.archive-metric-cell {
   white-space: normal;
 }
+.archive-column-name {
+  display: block;
+  overflow-wrap: anywhere;
+  line-height: 1.25;
+}
 .archive-table td.archive-metric-cell {
+  text-align: right;
   white-space: nowrap;
 }
-.archive-check-cell,
-.archive-date-cell,
-.archive-menu-cell {
+.archive-column-name svg {
+  display: inline;
+  width: 1em;
+  height: 1em;
+  margin-inline-end: 0.25em;
+  vertical-align: -0.12em;
+}
+.archive-table th[data-calculated] {
+  background: #eeeffa;
+  color: #494778;
+}
+.archive-table td[data-calculated] {
+  background: #f8f8fd;
+  color: #37345c;
+}
+.archive-table tbody tr:hover td[data-calculated] {
+  background: #f0effb;
+}
+.archive-table tr[data-state="selected"] td[data-calculated] {
+  background: #e8e9fa;
+}
+.archive-table .archive-check-cell,
+.archive-table .archive-date-cell,
+.archive-table [data-pin] {
   position: sticky;
   z-index: 1;
 }
 .archive-table .archive-check-cell {
-  left: 0;
-  width: 2.625rem;
-  min-width: 2.625rem;
+  inset-inline-start: 0;
   padding: 0;
   text-align: center;
 }
 .archive-table .archive-date-cell {
-  left: 2.625rem;
-  min-width: 9.375rem;
-  padding-left: 0.25rem;
+  inset-inline-start: var(--check-width);
+  padding-inline-start: 0.25rem;
   box-shadow: 1px 0 var(--archive-edge);
 }
+.archive-short-date { display: none; }
 .archive-table .archive-menu-cell {
-  right: 0;
-  width: 2.5rem;
-  padding: 0 0.1875rem;
+  padding: 0;
   text-align: center;
+}
+.archive-table [data-pin="purchases"] {
+  inset-inline-end: var(--cpa-width);
   box-shadow: -1px 0 var(--archive-edge);
+}
+.archive-table [data-pin="cpa"] {
+  inset-inline-end: 0;
+}
+.archive-table tbody [data-pin] { font-weight: 550; }
+.archive-table .archive-more {
+  scroll-margin-inline-end: calc(var(--purchases-width) + var(--cpa-width));
 }
 .archive-check {
   display: inline-grid;
@@ -541,28 +591,24 @@
     overflow: hidden;
     clip-path: inset(50%);
   }
-  .archive-table .archive-check-cell {
-    width: 44px;
-    min-width: 44px;
+  .archive-table {
+    --check-width: 44px;
+    --date-width: 58px;
+    --metric-width: 90px;
+    --menu-width: 44px;
+    --purchases-width: 65px;
+    --cpa-width: clamp(68px, 18vw, 86px);
   }
+  .archive-first-metric-col { width: clamp(63px, calc(100vw - 256px), var(--metric-width)); }
+  .archive-table .archive-check-cell { position: static; }
   .archive-table .archive-date-cell {
-    left: 44px;
-    min-width: 107px;
-    padding: 0 2px 0 0;
-    box-shadow: none;
+    inset-inline-start: 0;
+    padding-inline: 3px;
   }
+  .archive-table .archive-full-date { display: none; }
+  .archive-table .archive-short-date { display: block; }
   .archive-table .archive-metric-cell {
-    min-width: 0;
-    padding: 7px 4px;
-  }
-  .archive-table
-    .archive-metric-cell:not([data-position="0"]):not([data-position="1"]) {
-    display: none;
-  }
-  .archive-table .archive-menu-cell {
-    width: 44px;
-    padding: 0;
-    box-shadow: none;
+    padding: 7px 3px;
   }
   .archive-check::after { inset: -14px; }
   .archive-more, .archive-pagination button { width: 44px; height: 44px; }
@@ -571,7 +617,7 @@
     font-size: 0.7rem;
   }
   .archive-table td {
-    font-size: 0.78rem;
+    font-size: 0.75rem;
   }
   .archive-table .archive-date-link {
     font-size: 0.78rem;
