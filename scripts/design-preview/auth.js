@@ -2,7 +2,10 @@
 export function createClient() {
   const options = new URLSearchParams(window.location.search);
   const role = options.get("role") === "viewer" ? "viewer" : "admin";
-  const user = { id: "00000000-0000-4000-8000-000000000001", email: `${role}@example.test` };
+  const user = {
+    id: role === "viewer" ? "00000000-0000-4000-8000-000000000002" : "00000000-0000-4000-8000-000000000001",
+    email: `${role}@example.test`,
+  };
   const sample = { user, access_token: `local-design-preview-${role}` };
   let session = options.get("auth") === "signedout" ? null : sample;
   const listeners = new Set();

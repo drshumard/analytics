@@ -1,5 +1,6 @@
 import { useState } from "react";
 import {
+  BookmarkCheck,
   Check,
   ChevronDown,
   GitCompareArrows,
@@ -11,6 +12,8 @@ import {
   DropdownMenuCheckboxItem,
   DropdownMenuContent,
   DropdownMenuLabel,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -54,6 +57,22 @@ function MetricPicker({ metrics, selected, onApply }) {
   const [open, setOpen] = useState(false);
   const [draft, setDraft] = useState([]);
   const [query, setQuery] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+
+  async function apply() {
+    if (saving || !draft.length) return;
+    setSaving(true);
+    setError("");
+    try {
+      await onApply(draft);
+      setOpen(false);
+    } catch (cause) {
+      setError(cause.message || "Your comparison metrics could not be saved. Try again.");
+    } finally {
+      setSaving(false);
+    }
+  }
   const visible = metrics.filter((m) =>
     m.label.toLowerCase().includes(query.trim().toLowerCase()),
   );
@@ -61,7 +80,9 @@ function MetricPicker({ metrics, selected, onApply }) {
     <Dialog
       open={open}
       onOpenChange={(next) => {
+        if (saving) return;
         if (next) {
+          setError("");
           setDraft(selected);
           setQuery("");
         }
@@ -74,7 +95,7 @@ function MetricPicker({ metrics, selected, onApply }) {
           Metrics <span className="pa-count">{selected.length}</span>
         </Button>
       </DialogTrigger>
-      <DialogContent className="pa-picker">
+      <DialogContent className="pa-picker" showCloseButton={!saving} aria-busy={saving}>
         <DialogHeader>
           <DialogTitle>Comparison metrics</DialogTitle>
           <DialogDescription>
@@ -84,6 +105,7 @@ function MetricPicker({ metrics, selected, onApply }) {
         <Input
           type="search"
           aria-label="Search comparison metrics"
+          disabled={saving}
           placeholder="Find a metric…"
           value={query}
           onChange={(e) => setQuery(e.target.value)}
@@ -92,16 +114,18 @@ function MetricPicker({ metrics, selected, onApply }) {
           <Button
             size="sm"
             variant="ghost"
+            disabled={saving}
             onClick={() => setDraft(metrics.map((m) => m.id))}
           >
             Select all
           </Button>
-          <Button size="sm" variant="ghost" onClick={() => setDraft([])}>
+          <Button size="sm" variant="ghost" disabled={saving} onClick={() => setDraft([])}>
             Clear
           </Button>
           <Button
             size="sm"
             variant="ghost"
+            disabled={saving}
             onClick={() => setDraft(initialMetrics(metrics))}
           >
             Restore defaults
@@ -111,6 +135,7 @@ function MetricPicker({ metrics, selected, onApply }) {
           {visible.map((m) => (
             <label key={m.id}>
               <Checkbox
+                disabled={saving}
                 checked={draft.includes(m.id)}
                 onCheckedChange={(checked) =>
                   setDraft(
@@ -128,16 +153,11 @@ function MetricPicker({ metrics, selected, onApply }) {
           ))}
           {!visible.length && <p className="pa-empty">No matching metrics.</p>}
         </div>
+        {error && <p role="alert" className="pa-picker-error">{error}</p>}
         <DialogFooter className="pa-picker-foot">
           <span aria-live="polite">{draft.length} selected</span>
-          <Button
-            disabled={!draft.length}
-            onClick={() => {
-              onApply(draft);
-              setOpen(false);
-            }}
-          >
-            Apply metrics
+          <Button disabled={saving || !draft.length} onClick={apply}>
+            {saving ? "Saving…" : "Apply metrics"}
           </Button>
         </DialogFooter>
       </DialogContent>
@@ -159,33 +179,53 @@ function cellChange(cell, baseline, format) {
   );
 }
 
-export default function VariantComparison({ data, dayLabel }) {
-  const [reference, setReference] = useState("A");
+export default function VariantComparison({ data, dayLabel, metricPreference, variantPreference }) {
+  const [reference, setReference] = useState(null);
+  const [savingDefault, setSavingDefault] = useState(false);
+  const [defaultError, setDefaultError] = useState("");
   const [picked, setPicked] = useState(null);
-  const [pickedMetrics, setPickedMetrics] = useState(null);
-  if (!data)
+  if (!data || variantPreference?.loading)
     return (
       <p className="pa-empty" role="status">
         Loading comparison…
       </p>
     );
   const { variants, metrics, expectedDays } = data;
-  const includedVariants = variants.filter((v) =>
-    picked ? picked.includes(v.id) : v.id === "A" || v.id === "B",
-  );
-  const visible = includedVariants.length
-    ? includedVariants
-    : variants.slice(0, 2);
-  const baseline = visible.find((v) => v.id === reference) || visible[0];
+  const savedDefault = variantPreference?.value;
+  const configured = Array.isArray(savedDefault?.variants) ? variants.filter((v) => savedDefault.variants.includes(v.id)) : [];
+  const defaultArms = configured.length ? configured : variants.slice(0, 2);
+  const defaultBaseline = defaultArms.find((v) => v.id === savedDefault?.baseline) || defaultArms[0];
+  const includedVariants = picked && variants.filter((v) => picked.includes(v.id));
+  const visible = includedVariants?.length ? includedVariants : defaultArms;
+  const baseline = visible.find((v) => v.id === (reference ?? defaultBaseline?.id)) || visible[0];
+  const matchesDefault = baseline?.id === defaultBaseline?.id && visible.length === defaultArms.length &&
+    visible.every((v) => defaultArms.includes(v));
+  const saveLabel = savingDefault ? "Saving default…" : "Save as workspace default";
+  async function saveDefault() {
+    if (!variantPreference?.save || savingDefault || matchesDefault) return;
+    setSavingDefault(true);
+    setDefaultError("");
+    try {
+      await variantPreference.save({ variants: visible.map((v) => v.id), baseline: baseline.id });
+    } catch (error) {
+      setDefaultError(error.message || "Couldn’t save your default variants. Try again.");
+    } finally {
+      setSavingDefault(false);
+    }
+  }
   const ordered = baseline
     ? [baseline, ...visible.filter((v) => v.id !== baseline.id)]
     : [];
-  const ids = pickedMetrics ?? initialMetrics(metrics);
+  const savedIds = Array.isArray(metricPreference.value)
+    ? metricPreference.value.filter(id => metrics.some(metric => metric.id === id))
+    : [];
+  const ids = savedIds.length ? savedIds : initialMetrics(metrics);
   const shown = metrics.filter((m) => ids.includes(m.id));
   const hasData = shown.some((m) =>
     visible.some((v) => m.values[v.id]?.days > 0),
   );
   function toggleVariant(id) {
+    setDefaultError("");
     const ids = visible.map((variant) => variant.id);
     setPicked(
       ids.includes(id) ? ids.filter((item) => item !== id) : [...ids, id],
@@ -257,6 +297,12 @@ export default function VariantComparison({ data, dayLabel }) {
                 {v.label}
               </DropdownMenuCheckboxItem>
             ))}
+            {variantPreference?.save && <>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem disabled={savingDefault || matchesDefault || !!variantPreference.error} onSelect={saveDefault}>
+                <BookmarkCheck aria-hidden="true" /> {saveLabel}
+              </DropdownMenuItem>
+            </>}
           </DropdownMenuContent>
         </DropdownMenu>
         {baseline && (
@@ -264,7 +310,7 @@ export default function VariantComparison({ data, dayLabel }) {
             <span>Baseline</span>
             <Select
               value={baseline.id}
-              onValueChange={setReference}
+              onValueChange={(id) => { setDefaultError(""); setReference(id); }}
               disabled={visible.length === 1}
             >
               <SelectTrigger aria-label="Baseline variant">
@@ -280,6 +326,18 @@ export default function VariantComparison({ data, dayLabel }) {
             </Select>
           </div>
         )}
+        {variantPreference?.save && (
+          <Button size="sm" variant="ghost" className="pa-save-variant-default"
+            disabled={savingDefault || matchesDefault || !!variantPreference.error} onClick={saveDefault}>
+            <BookmarkCheck aria-hidden="true" /> {saveLabel}
+          </Button>
+        )}
+        {defaultError && <p role="alert" className="pa-default-error">{defaultError}</p>}
+        {variantPreference?.error && (
+          <p role="alert" className="pa-default-error">
+            {variantPreference.error} <button onClick={variantPreference.retry}>Retry</button>
+          </p>
+        )}
       </div>
       {metrics.some((metric) =>
         visible.some((arm) => metric.values[arm.id]?.days > 0),
@@ -292,7 +350,7 @@ export default function VariantComparison({ data, dayLabel }) {
           <MetricPicker
             metrics={metrics}
             selected={shown.map((m) => m.id)}
-            onApply={setPickedMetrics}
+            onApply={metricPreference.save}
           />
         )}
       </div>

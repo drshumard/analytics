@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
+import { useFixtureAccount } from "./fixture-account.js";
 
 test("daily variant rates follow the selected date and baseline independently of the overview filter", async ({
   page,
@@ -110,6 +111,7 @@ test("phone comparison supports four variants, choosing a card and dates before 
 test("period comparison cards respond to the period and preserve independent table controls", async ({
   page,
 }) => {
+  await useFixtureAccount(page, "period-cards");
   await page.goto("/?view=analysis");
   await page.getByRole("tab", { name: "Compare variants" }).click();
   await expect(

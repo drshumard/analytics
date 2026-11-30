@@ -35,6 +35,7 @@ export default defineConfig(({ mode }) => {
     },
     server: {
       proxy: {
+        ...(env.V4_COMPARISON_API_TARGET ? { "/api/ab-test/comparison-defaults": env.V4_COMPARISON_API_TARGET } : {}),
         "/api": "http://localhost:5401",
       },
     },

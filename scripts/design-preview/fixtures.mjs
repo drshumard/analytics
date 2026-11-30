@@ -95,6 +95,7 @@ const emailSources = [
   { source: "Workshop invitation", clicks: 61, people: 42, buyers: 3, conversion: 7.1 },
 ];
 const preferences = new Map();
+const comparisonDefaults = new Map();
 
 function paginate(items, params) {
   const offset = Math.max(0, Number(params.get("offset") || 0));
@@ -108,12 +109,34 @@ export async function previewApi(request, response, next) {
   const workspace = request.headers["x-funnel"] || "analytics";
   const funnel = funnels.find(item => item.key === workspace);
   const role = request.headers.authorization?.endsWith("-viewer") ? "viewer" : "admin";
-  const preferenceKey = role + "/" + workspace;
+  // Each synthetic bearer represents one preview account, even when two accounts share a role.
+  const preferenceKey = (request.headers.authorization || "signed-out") + "/" + workspace;
   function json(data, status = 200) {
     response.writeHead(status, { "Content-Type": "application/json", "Cache-Control": "no-store", "X-Design-Preview": "synthetic" });
     response.end(JSON.stringify(data));
   }
 
+  if (pathname === "/api/ab-test/comparison-defaults") {
+    if (!request.headers.authorization?.startsWith("Bearer local-design-preview-")) return json({ error: "Sign in required." }, 401);
+    if (!funnel) return json({ error: "Unknown preview workspace." }, 404);
+    if (request.method === "GET") return json(comparisonDefaults.get(workspace) ?? { variants: ["A", "B"], baseline: "A" });
+    if (request.method !== "PUT") return json({ error: "Unsupported method." }, 405);
+    if (role !== "admin") return json({ error: "Admin access required." }, 403);
+    let raw = "";
+    for await (const chunk of request) raw += chunk;
+    try {
+      const { variants, baseline } = JSON.parse(raw);
+      if (!Array.isArray(variants) || !variants.length || !variants.every(id => arms.includes(id)) ||
+          new Set(variants).size !== variants.length || !variants.includes(baseline)) {
+        return json({ error: "Invalid variant selection or baseline." }, 400);
+      }
+      const value = { variants, baseline };
+      comparisonDefaults.set(workspace, value);
+      return json(value);
+    } catch {
+      return json({ error: "Invalid variant selection." }, 400);
+    }
+  }
   if (request.method === "PUT" && pathname === "/api/me/preferences") {
     let raw = "";
     for await (const chunk of request) raw += chunk;

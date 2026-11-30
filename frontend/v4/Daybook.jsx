@@ -646,6 +646,8 @@ export default function Daybook({
   mode,
   onMode,
   comparePeriod,
+  metricPreference,
+  variantPreference,
   period: providedPeriod,
   periodFilter = "day",
   onPeriodChange,
@@ -851,6 +853,8 @@ export default function Daybook({
           <TabsContent value="variants" className="pa-analysis">
             <VariantComparison
               data={comparison}
+              metricPreference={metricPreference}
+              variantPreference={variantPreference}
               dayLabel={single ? shortDate.format(period.end) : undefined}
             />
           </TabsContent>

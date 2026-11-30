@@ -56,6 +56,14 @@ button:not(:disabled),
 [data-slot="tooltip-content"] {
   z-index: 110;
 }
+.control-focus:focus-visible,
+.calendar-caption-control:has(:focus-visible) {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+:root[data-pointer-focus] :is(button, [role="button"], [role="tab"]):focus-visible {
+  outline: none;
+}
 /* The header stays in normal flow so reports keep the full viewport on a phone. */
 .v4-layout {
   min-width: 0;

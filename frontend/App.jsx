@@ -13,6 +13,7 @@ import OverviewCardsEditor from "./v4/OverviewCardsEditor";
 import { overviewCatalog, overviewSelection, overviewSummaries } from "./overview-cards.js";
 import { createFormulaEvaluator, formulaReferences } from "./metric-formulas.js";
 import Analysis from "./v4/Analysis";
+import useVariantDefaults from "./v4/useVariantDefaults";
 import Records from "./v4/Records";
 import { Workspace, pageName } from "./v4/Workspace";
 import { Activity, People, EmailReport } from "./v4/Reports";
@@ -538,8 +539,8 @@ function initialPage() {
   if (requested === "insights") return "chat";
   return pageName(requested) && !["entry", "custom"].includes(requested) ? requested : "dash";
 }
-function initialBriefMode() {
-  return new URLSearchParams(location.search).get("compare") === "variants" ? "variants" : "overview";
+function initialComparisonMode(page, fallback) {
+  return initialPage() === page && new URLSearchParams(location.search).get("compare") === "variants" ? "variants" : fallback;
 }
 function fromIsoDay(iso) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(iso || "")) return null;
@@ -577,7 +578,7 @@ export default function App() {
   const mainRef = useRef(null);
   const quickChatTriggerRef = useRef(null);
   const [selectedDay, setSelectedDay] = useState(initialDay);
-  const [briefMode, setBriefMode] = useState(initialBriefMode);
+  const [briefMode, setBriefMode] = useState(() => initialComparisonMode("dash", "overview"));
   const [overviewScope, setOverviewScope] = useState(initialOverviewScope);
   const overviewFilter = overviewScope.filter;
   const [leadingMetric, setLeadingMetric] = useState(null);
@@ -617,7 +618,7 @@ export default function App() {
   const [view, setView] = useState(initialPage);
   const previousView = useRef(view);
   const [reportScope, setReportScope] = useState(null);
-  const [analysisMode, setAnalysisMode] = useState("trends");
+  const [analysisMode, setAnalysisMode] = useState(() => initialComparisonMode("analysis", "trends"));
   const [toast, setToast] = useState(null);
   const [editCM, setEditCM] = useState(null);
   const [delConfirm, setDelConfirm] = useState(null);
@@ -672,12 +673,14 @@ export default function App() {
   const [lensesLoaded, setLensesLoaded] = useState(false);
   const [activeLensId, setActiveLensId] = useState("default-all");
   const [lensEditing, setLensEditing] = useState(null); // null | { id?, name, metrics }
-  const [summaryCards, setSummaryCards] = useState(DEFAULT_SUMMARY_CARDS);
-  const [summaryEditorOpen, setSummaryEditorOpen] = useState(false);
-  const [overviewPreferences, setOverviewPreferences] = useState({});
+  const [preferencesByScope, setPreferencesByScope] = useState({});
   const [overviewEditorScope, setOverviewEditorScope] = useState(null);
-  const overviewSaveVersions = useRef(new Map());
-  const overviewUserScope = JSON.stringify([session?.user?.id, activeFunnel]);
+  const [summaryEditorScope, setSummaryEditorScope] = useState(null);
+  const preferenceSaveVersions = useRef(new Map());
+  const preferenceWrites = useRef(new Map());
+  const preferenceScope = JSON.stringify([session?.user?.id, activeFunnel]);
+  const userPreferences = preferencesByScope[preferenceScope] ?? {};
+  const summaryCards = userPreferences.summary_cards ?? DEFAULT_SUMMARY_CARDS;
   const activeLens = (() => {
     const found = lenses.find(l => l.id === activeLensId);
     if (found) return found;
@@ -714,7 +717,7 @@ export default function App() {
   const cardHiddenInVariant = (card) => inVariantView && cardUsesSpend(card) && cardRows(card).length === 0;
 
   // ─── Column ordering ────────────────────────────────────────────
-  const [colOrder, setColOrder] = useState(null);
+  const colOrder = userPreferences.col_order ?? null;
   const [colEditorOpen, setColEditorOpen] = useState(false);
   // Row selection: clicking rows scopes the summary cards to those rows.
   // Set semantics — non-contiguous selections aggregate only the picked days.
@@ -741,14 +744,7 @@ export default function App() {
 
   const orderedCols = buildColList();
 
-  const saveColOrder = async keys => {
-    const headers = await getAuthHeaders();
-    const response = await fetch(API_BASE + "/api/me/preferences", {
-      method: "PUT", headers, body: JSON.stringify({ preferences: { col_order: keys } }),
-    });
-    if (!response.ok) throw new Error("Your column order could not be saved.");
-    setColOrder(keys);
-  };
+  const saveColOrder = keys => saveUserPreference("col_order", keys);
   const lensRequestRef = useRef(null);
   const fetchLenses = async () => {
     const request = Symbol();
@@ -785,9 +781,7 @@ export default function App() {
   };
   const setDefaultLens = async (id) => {
     try {
-      const headers = await getAuthHeaders();
-      const response = await fetch(`${API_BASE}/api/me/preferences`, { method: "PUT", headers, body: JSON.stringify({ preferences: { default_lens_id: id } }) });
-      if (!response.ok) throw new Error("Could not set the default lens.");
+      await saveUserPreference("default_lens_id", id);
       flash("Default lens set");
     } catch (error) { flash(error.message, "err"); }
   };
@@ -858,7 +852,7 @@ export default function App() {
       if (_event === "PASSWORD_RECOVERY") setRecoveryMode(true);
       setSession(s);
       if (s) fetchRole(s.access_token, s.user.id);
-      else { roleRequestRef.current += 1; setOverviewEditorScope(null); setUserRole(null); setAuthLoading(false); }
+      else { roleRequestRef.current += 1; setOverviewEditorScope(null); setSummaryEditorScope(null); setUserRole(null); setAuthLoading(false); }
     });
     return () => subscription.unsubscribe();
   }, []);
@@ -904,8 +898,9 @@ export default function App() {
 
       // ── Step 2: Now safely call /api/me with a valid funnel ─────────
       const prefScope = JSON.stringify([userId, active]);
-      const overviewVersion = overviewSaveVersions.current.get(prefScope);
+      const versionsAtRead = preferenceSaveVersions.current.get(prefScope);
       const res = await fetch(`${API_BASE}/api/me`, {
+        cache: "no-store",
         headers: { Authorization: `Bearer ${token}`, "X-Funnel": active },
       });
       if (superseded()) return;
@@ -913,16 +908,20 @@ export default function App() {
         const data = await res.json();
         if (superseded()) return;
         setUserRole(data.role || "viewer");
-        if (overviewSaveVersions.current.get(prefScope) === overviewVersion) {
-          const keys = data.preferences?.overview_cards;
-          setOverviewPreferences(prev => ({ ...prev, [prefScope]: Array.isArray(keys) ? keys : null }));
-        }
+        const loaded = { ...data.preferences };
+        if (!Array.isArray(loaded.col_order)) loaded.col_order = data.default_col_order ?? null;
+        loaded.summary_cards = Array.isArray(loaded.summary_cards)
+          ? loaded.summary_cards.filter(card => typeof card?.key === "string").map(card => ({ ...card, label: trafficMetricLabel(card.key, card.label) }))
+          : defaultCards;
+        setPreferencesByScope(previous => {
+          const next = { ...loaded };
+          // An auth refresh can return an older snapshot after a successful save.
+          for (const [key, version] of Object.entries(preferenceSaveVersions.current.get(prefScope) || {})) {
+            if (version !== versionsAtRead?.[key]) next[key] = previous[prefScope]?.[key];
+          }
+          return { ...previous, [prefScope]: next };
+        });
         if (data.preferences?.default_lens_id) setActiveLensId(data.preferences.default_lens_id);
-        if (data.preferences?.col_order) setColOrder(data.preferences.col_order);
-        else if (data.default_col_order) setColOrder(data.default_col_order);
-        if (Array.isArray(data.preferences?.summary_cards)) {
-          setSummaryCards(data.preferences.summary_cards.map(card => ({ ...card, label: trafficMetricLabel(card.key, card.label) })));
-        } else setSummaryCards(defaultCards);
       } else {
         setUserRole("viewer");
       }
@@ -947,7 +946,6 @@ export default function App() {
     setLenses([]);
     setLensesLoaded(false);
     setActiveLensId("default-all");
-    setColOrder(null);
     setQuickInsightsOpen(false);
     setAbTestStartState(null);
     setUserRole(null);
@@ -971,11 +969,16 @@ export default function App() {
     setLeadingMetric(null);
     setAnalysisMetricKey(null);
     archivePosition.current = {};
-    setSummaryCards(DEFAULT_SUMMARY_CARDS);
+    setAuthLoading(true);
+    setSummaryEditorScope(null);
     setOverviewEditorScope(null);
   }, [activeFunnel, allowedFunnels]);
 
   const isAdmin = userRole === "admin";
+  const variantPreference = useVariantDefaults({
+    funnel: activeFunnel, userId: session?.user?.id, enabled: splitOn && !authLoading && !recoveryMode,
+    isAdmin, getHeaders: getAuthHeaders, onSaved: () => flash("Workspace defaults saved."),
+  });
   useEffect(() => {
     if (userRole === "viewer" && ["entry", "custom", "custom-list", "query", "worker"].includes(view)) setView("dash");
   }, [userRole, view]);
@@ -1136,9 +1139,10 @@ export default function App() {
 
   // When the active funnel changes (post-mount), refetch role + data + lenses.
   // The initial fetches above already run on mount with the persisted funnel.
-  const funnelMountedRef = useRef(false);
+  const previousFunnel = useRef(activeFunnel);
   useEffect(() => {
-    if (!funnelMountedRef.current) { funnelMountedRef.current = true; return; }
+    if (previousFunnel.current === activeFunnel) return;
+    previousFunnel.current = activeFunnel;
     setReportScope(null);
     setVariantFilter("all");
     setAnalysisMode("trends");
@@ -1289,8 +1293,8 @@ export default function App() {
   const overviewOptions = useMemo(() => overviewCatalog(buildColList(), customs, MK),
     [buildColList, customs, activeFunnel, FUNNEL_EVENTS, FUNNEL_SOURCES, FUNNEL_MILESTONES]);
   const metricByKey = useMemo(() => new Map(overviewOptions.map(metric => [metric.key, metric])), [overviewOptions]);
-  const chosenOverviewCards = useMemo(() => overviewSelection(overviewOptions, FUNNEL_EVENTS, overviewPreferences[overviewUserScope]),
-    [overviewOptions, FUNNEL_EVENTS, overviewPreferences, overviewUserScope]);
+  const chosenOverviewCards = useMemo(() => overviewSelection(overviewOptions, FUNNEL_EVENTS, userPreferences.overview_cards),
+    [overviewOptions, FUNNEL_EVENTS, userPreferences.overview_cards]);
   const headlineCards = useMemo(() => view === "dash" && (!splitOn || briefMode === "overview")
     ? overviewSummaries(chosenOverviewCards, viewMetrics, overviewPeriod, inVariantView) : [],
     [view, briefMode, splitOn, chosenOverviewCards, viewMetrics, overviewPeriod.start, overviewPeriod.end, overviewPeriod.today, inVariantView]);
@@ -1328,26 +1332,42 @@ export default function App() {
 
   useEffect(() => { clearSelection(); }, [activeFunnel, clearSelection]);
 
-  const saveOverviewCards = async (keys) => {
-    const headers = await getAuthHeaders(activeFunnel, session.user.id);
-    const result = await fetch(`${API_BASE}/api/me/preferences`, {
-      method: "PUT", headers, body: JSON.stringify({ preferences: { overview_cards: keys } }),
+  async function saveUserPreference(key, value) {
+    const scope = preferenceScope;
+    // The API merges a patch into one preferences document. Serialize local
+    // writes for the same user and funnel so simultaneous edits compose.
+    const prior = preferenceWrites.current.get(scope) ?? Promise.resolve();
+    const write = prior.catch(() => {}).then(async () => {
+      const headers = await getAuthHeaders(activeFunnel, session.user.id);
+      const result = await fetch(`${API_BASE}/api/me/preferences`, {
+        method: "PUT", headers, body: JSON.stringify({ preferences: { [key]: value } }),
+      });
+      if (!result.ok) throw new Error("Your preferences could not be saved. Try again.");
+      const versions = preferenceSaveVersions.current.get(scope);
+      preferenceSaveVersions.current.set(scope, { ...versions, [key]: (versions?.[key] ?? 0) + 1 });
+      setPreferencesByScope(previous => ({
+        ...previous, [scope]: { ...previous[scope], [key]: value },
+      }));
     });
-    if (!result.ok) throw new Error("Your cards could not be saved. Try again.");
-    overviewSaveVersions.current.set(overviewUserScope, (overviewSaveVersions.current.get(overviewUserScope) || 0) + 1);
-    setOverviewPreferences(prev => ({ ...prev, [overviewUserScope]: keys }));
-    setOverviewEditorScope(current => current === overviewUserScope ? null : current);
+    preferenceWrites.current.set(scope, write);
+    try { await write; }
+    finally { if (preferenceWrites.current.get(scope) === write) preferenceWrites.current.delete(scope); }
+  }
+
+  const saveOverviewCards = async keys => {
+    await saveUserPreference("overview_cards", keys);
+    setOverviewEditorScope(current => current === preferenceScope ? null : current);
   };
 
-  const saveSummaryCards = async (cards) => {
-    const headers = await getAuthHeaders();
-    const result = await fetch(`${API_BASE}/api/me/preferences`, {
-      method: "PUT", headers, body: JSON.stringify({ preferences: { summary_cards: cards } }),
-    });
-    if (!result.ok) throw new Error("Couldn’t save your summary cards. Please try again.");
-    setSummaryCards(cards);
-    setSummaryEditorOpen(false);
+  const saveSummaryCards = async cards => {
+    await saveUserPreference("summary_cards", cards);
+    setSummaryEditorScope(current => current === preferenceScope ? null : current);
     flash("Summary cards updated");
+  };
+
+  const comparisonMetricPreference = {
+    value: userPreferences.comparison_metrics,
+    save: ids => saveUserPreference("comparison_metrics", ids),
   };
 
   const formatSummaryVal = (val, format) => {
@@ -1380,7 +1400,7 @@ export default function App() {
   };
 
   useEffect(() => {
-    const restore = () => { setView(initialPage()); setSelectedDay(initialDay()); setBriefMode(initialBriefMode()); setOverviewScope(initialOverviewScope()); setLeadingMetric(null); };
+    const restore = () => { setView(initialPage()); setSelectedDay(initialDay()); setBriefMode(initialComparisonMode("dash", "overview")); setAnalysisMode(initialComparisonMode("analysis", "trends")); setOverviewScope(initialOverviewScope()); setLeadingMetric(null); };
     window.addEventListener("popstate", restore);
     return () => window.removeEventListener("popstate", restore);
   }, []);
@@ -1391,7 +1411,7 @@ export default function App() {
     const legacyChatLink = requested === "chat" && url.searchParams.get("view") === "insights";
     if (requested === "dash") url.searchParams.delete("view");
     else url.searchParams.set("view", requested);
-    if (view === "dash" && splitOn && briefMode === "variants") url.searchParams.set("compare", "variants");
+    if ((view === "dash" && splitOn && briefMode === "variants") || (view === "analysis" && comparingVariants)) url.searchParams.set("compare", "variants");
     else url.searchParams.delete("compare");
     if (view === "dash" && overviewFilter !== "day") url.searchParams.set("period", overviewFilter);
     else url.searchParams.delete("period");
@@ -1409,7 +1429,7 @@ export default function App() {
       else history.pushState(null, "", url);
     }
     document.title = (pageName(view) || "Performance") + " · Shumard Analytics";
-  }, [view, selectedDay, briefMode, splitOn, overviewScope, session, authLoading, recoveryMode]);
+  }, [view, selectedDay, briefMode, comparingVariants, splitOn, overviewScope, session, authLoading, recoveryMode]);
   if (authLoading || (session && loading && !recoveryMode)) return null; // The startup mark in index.html remains visible while #root is empty.
   if (!session || recoveryMode) return <>
     <Access recovery={!!session && recoveryMode} invite={LANDED_FROM_INVITE}
@@ -1515,9 +1535,9 @@ export default function App() {
       funnel={activeFunnel} onFunnel={switchFunnel} isAdmin={isAdmin} account={session.user.email || "Account"}
       actions={accountActions} quickOpen={quickInsightsOpen} onQuick={event => {quickChatTriggerRef.current=event.currentTarget;setQuickInsightsOpen(true);}} onRefresh={refreshWebhook}>
     {dataError && ["dash","records","analysis"].includes(view) && <div role="alert" className="v4-load-error">Daily metrics could not be refreshed. <button onClick={() => loadData()}>Try again</button></div>}
-    {view === "dash" && <Daybook key={activeFunnel} rows={viewMetrics} today={today} mode={briefMode} onMode={setBriefMode} comparePeriod={splitOn ? comparePeriod : null} columns={dayColumns} getValues={recordValues}
+    {view === "dash" && <Daybook key={activeFunnel} rows={viewMetrics} today={today} mode={briefMode} onMode={setBriefMode} metricPreference={comparisonMetricPreference} variantPreference={variantPreference} comparePeriod={splitOn ? comparePeriod : null} columns={dayColumns} getValues={recordValues}
       period={overviewPeriod} periodFilter={overviewFilter} onPeriodChange={changeOverviewPeriod}
-      headlineCards={headlineCards} getCardValue={(card, row) => card.getValue(row)} onEditCards={() => setOverviewEditorScope(overviewUserScope)}
+      headlineCards={headlineCards} getCardValue={(card, row) => card.getValue(row)} onEditCards={() => setOverviewEditorScope(preferenceScope)}
       events={FUNNEL_META[activeFunnel]?.events ?? FUNNEL_EVENTS} activeFunnel={activeFunnel} selectedDay={selectedDay} onSelectDay={date => { setSelectedDay(date); changeOverviewPeriod("day"); }} initialMetricKey={leadingMetric?.key} leadingMetric={leadingMetric}
       onOpenRecords={openOverviewRecords} onOpenAnalysis={analyzeTrend} onEditDay={editDay} isAdmin={isAdmin} variantControl={variantControl} />}
     {view === "records" && <Records archivePosition={archivePosition} rows={tableRows} today={today} columns={visibleMetricColumns} pinnedColumns={pinnedColumns} getValues={recordValues}
@@ -1526,7 +1546,7 @@ export default function App() {
       isAdmin={isAdmin} spendStart={spendStart} controls={<>{periodControl}{variantControl}{lensControl}</>} />}
     {view === "analysis" && <Analysis key={activeFunnel} initialMetricKey={analysisMetricKey} metrics={analysisMetrics}
       rows={effectiveRows} events={FUNNEL_META[activeFunnel]?.events ?? FUNNEL_EVENTS} period={reportPeriod} selection={selectedDates.size}
-      formatValue={formatSummaryVal} onEdit={() => setSummaryEditorOpen(true)} onOpenDay={openDay} compareData={comparisonData}
+      formatValue={formatSummaryVal} onEdit={() => setSummaryEditorScope(preferenceScope)} metricPreference={comparisonMetricPreference} variantPreference={variantPreference} onOpenDay={openDay} compareData={comparisonData}
       mode={comparingVariants ? "variants" : "trends"} onMode={setAnalysisMode} splitOn={splitOn}
       controls={<>{periodControl}{!comparingVariants && variantControl}</>} onClearSelection={clearSelection} />}
     {view === "entry" && isAdmin && <EntryEditor key={activeFunnel + (editRow?.date || "new")} initial={editRow} onSubmit={submitEntry}
@@ -1565,9 +1585,9 @@ export default function App() {
       {colEditorOpen && <ColumnEditor columns={orderedCols.filter(c => c.type !== "base" || isColVisible(c.key))} isAdmin={isAdmin} onSave={async (keys, close = true) => { await saveColOrder(keys); if (close) setColEditorOpen(false); }} onCancel={() => setColEditorOpen(false)} />}
       {crmContact && <CrmContactModal contact={crmContact} tab={crmContactTab} setTab={setCrmContactTab} onClose={() => setCrmContact(null)} isAdmin={isAdmin} onLink={linkSaleToRegistrant} />}
       {emailDrill && <EmailDrillModal drill={emailDrill} loading={emailDrillLoading} onClose={closeEmailDrill} onOpenContact={(idf) => { setEmailDrill(null); openCrmContact({ email: idf }); }} />}
-      {overviewEditorScope === overviewUserScope && <OverviewCardsEditor key={overviewUserScope} catalog={overviewOptions} selected={chosenOverviewCards}
+      {overviewEditorScope === preferenceScope && <OverviewCardsEditor key={preferenceScope} catalog={overviewOptions} selected={chosenOverviewCards}
         onSave={saveOverviewCards} onCancel={() => setOverviewEditorScope(null)} />}
-      {summaryEditorOpen && <SummaryEditor cards={summaryCards} customs={customs} onSave={saveSummaryCards} onCancel={() => setSummaryEditorOpen(false)} />}
+      {summaryEditorScope === preferenceScope && <SummaryEditor key={preferenceScope} cards={summaryCards} customs={customs} onSave={saveSummaryCards} onCancel={() => setSummaryEditorScope(null)} />}
       {salesEditorOpen && <SalesPagesModal flash={flash} onClose={() => setSalesEditorOpen(false)} onSaved={() => { setSalesPages(null); setCrmSalesPage(""); }} />}
       {toast && (<div className="fi toast-el" role={toast.type === "ok" ? "status" : "alert"} aria-live="polite" style={{ ...S.toast, borderLeft: `3px solid ${toast.type === "ok" ? "#0A7F43" : "#B42318"}` }}><I d={toast.type === "ok" ? "M20 6L9 17l-5-5" : "M12 2a10 10 0 100 20 10 10 0 000-20zM12 8v4M12 16h.01"} size={16} stroke={toast.type === "ok" ? "#0A7F43" : "#B42318"} sw={2.2} />{toast.msg}</div>)}
     </>;

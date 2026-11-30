@@ -828,7 +828,17 @@
 .pa-arm-menu {
   display: none;
 }
+.pa-default-error {
+  flex-basis: 100%;
+  grid-column: 1 / -1;
+}
+.pa-default-error,
+.pa-picker-error {
+  color: #a52924;
+  font-size: 12px;
+}
 @media (max-width: 660px) {
+  .pa-comparison .pa-save-variant-default,
   .pa-comparison .pa-variant-choices {
     display: none;
   }
