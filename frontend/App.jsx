@@ -10,7 +10,7 @@ const Conversation = lazy(() => import("./v4/Conversation"));
 import Daybook from "./v4/Daybook";
 import brandSymbol from "./assets/viva-medical-symbol-primary.svg";
 import OverviewCardsEditor from "./v4/OverviewCardsEditor";
-import { overviewCatalog, overviewSelection, overviewSummaries } from "./overview-cards.js";
+import { overviewCatalog, overviewSelection, overviewSummaries, projectVariantRows } from "./overview-cards.js";
 import { createFormulaEvaluator, formulaReferences } from "./metric-formulas.js";
 import Analysis from "./v4/Analysis";
 import useVariantDefaults from "./v4/useVariantDefaults";
@@ -544,6 +544,11 @@ function initialPage() {
 function initialComparisonMode(page, fallback) {
   return initialPage() === page && new URLSearchParams(location.search).get("compare") === "variants" ? "variants" : fallback;
 }
+function initialOverviewVariants() {
+  if (initialPage() !== "dash") return [];
+  const ids = new URLSearchParams(location.search).get("arms")?.split(",") ?? [];
+  return [...new Set(ids.filter(id => ["A", "B", "C", "undetected"].includes(id)))].slice(0, 2);
+}
 function fromIsoDay(iso) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(iso || "")) return null;
   const [year, month, day] = iso.split("-").map(Number);
@@ -593,7 +598,16 @@ export default function App() {
   const roleRequestRef = useRef(0);
   const [activeFunnel, setActiveFunnelState] = useState(() => getActiveFunnel());
   const [allowedFunnels, setAllowedFunnels] = useState([activeFunnel]);
-  const [variantFilter, setVariantFilter] = useState("all"); // 'all' | 'A' | 'B' | 'undetected' — split-test toggle (funnels with variant data)
+  const [selectedVariants, setSelectedVariants] = useState(initialOverviewVariants);
+  const variantFilter = selectedVariants.length === 1 ? selectedVariants[0] : "all";
+  const setVariantFilter = id => setSelectedVariants(id === "all" ? [] : [id]);
+  function toggleOverviewVariant(id) {
+    setSelectedVariants(current => {
+      if (id === "all") return [];
+      if (current.includes(id)) return current.filter(variant => variant !== id);
+      return [...current.slice(-1), id];
+    });
+  }
   const [abTestStart, setAbTestStartState] = useState(null); // ISO string or null — variants only count from here
   const [regMapOpen, setRegMapOpen] = useState(false); // reg-page → variant map editor (admin)
   const [authLoading, setAuthLoading] = useState(true);
@@ -623,6 +637,10 @@ export default function App() {
   const previousView = useRef(view);
   const [reportScope, setReportScope] = useState(null);
   const [analysisMode, setAnalysisMode] = useState(() => initialComparisonMode("analysis", "trends"));
+  const [analysisQuickPair, setAnalysisQuickPair] = useState(null);
+  useEffect(() => {
+    if (view !== "analysis" || analysisMode !== "variants") setAnalysisQuickPair(null);
+  }, [view, analysisMode]);
   const [toast, setToast] = useState(null);
   const [editCM, setEditCM] = useState(null);
   const [delConfirm, setDelConfirm] = useState(null);
@@ -698,7 +716,9 @@ export default function App() {
   // In a single-variant view, spend and reg-page clicks (and any custom metric
   // built on them) have no A/B breakdown, so we drop them from the table/cards.
   const splitOn = !!FUNNEL_META[activeFunnel]?.split_test;
-  useEffect(() => { if (!splitOn) setVariantFilter("all"); }, [activeFunnel, splitOn]);
+  useEffect(() => {
+    if (!authLoading && !splitOn) setSelectedVariants(current => current.length ? [] : current);
+  }, [activeFunnel, authLoading, splitOn]);
   const comparingVariants = splitOn && analysisMode === "variants";
   const inVariantView = variantFilter !== "all";
   // Exception: days where campaigns are mapped to variants carry that variant's own
@@ -1253,19 +1273,14 @@ export default function App() {
     catch (e) { flash(e.message, "err"); }
   }, [loadData, flash]);
 
-  // Resolve the active split-test variant CLIENT-SIDE: each row carries a
-  // `variants` breakdown (expand=variants), so toggling A/B/undetected merges
-  // that bucket's counts over the row — no refetch, no flicker. Custom metrics
-  // then evaluate against the selected variant's own numbers (e.g. attendance %
-  // = attended_A / registrations_A). 'all' uses the row as-is.
-  const viewMetrics = useMemo(() => variantFilter === "all"
-    ? metrics
-    : metrics.map(row => {
-      const bucket = row.variants?.[variantFilter];
-      // A metric without variant attribution has no reportable value.
-      const values = Object.fromEntries(MK.map(key => [key, bucket?.[key] ?? null]));
-      return { ...row, ...values };
-    }), [metrics, variantFilter, activeFunnel, FUNNEL_EVENTS, FUNNEL_SOURCES, FUNNEL_MILESTONES]);
+  // The expanded daily records already contain the attributed counts. Overview
+  // can combine two arms for its event and record totals. Its cards and chart
+  // read each original bucket independently, including formula operands.
+  const viewMetrics = useMemo(() => projectVariantRows(metrics, variantFilter === "all" ? [] : [variantFilter], MK),
+    [metrics, variantFilter, activeFunnel, FUNNEL_EVENTS, FUNNEL_SOURCES, FUNNEL_MILESTONES]);
+  const overviewRows = useMemo(() => view === "dash" && splitOn && selectedVariants.length === 2
+    ? projectVariantRows(metrics, selectedVariants, MK) : viewMetrics,
+    [view, splitOn, selectedVariants, metrics, viewMetrics, activeFunnel, FUNNEL_EVENTS, FUNNEL_SOURCES, FUNNEL_MILESTONES]);
 
   const today = getLADate();
   const todayTime = dayTime(today);
@@ -1288,20 +1303,20 @@ export default function App() {
 
   const showingComparison = view === "analysis" && comparingVariants;
   const showingTrends = view === "analysis" && !comparingVariants;
-  const comparePeriod = useCallback((period, selectedDates = []) => buildVariantComparison({
-    rows: metrics, period, selectedDates, testStart: abTestStart, cards: summaryCards,
+  const comparePeriod = useCallback((period, selectedDates = [], includeVariants) => buildVariantComparison({
+    rows: metrics, period, selectedDates, testStart: abTestStart, cards: summaryCards, includeVariants,
     baseMetrics: summaryMetricOptions(), customs, evaluateCustoms: evalAllCustoms,
   }), [activeFunnel, metrics, abTestStart, summaryCards, customs]);
-  const comparisonData = useMemo(() => showingComparison ? comparePeriod(reportPeriod, selectedDates) : null,
-    [showingComparison, comparePeriod, reportPeriod.start, reportPeriod.end, reportPeriod.today, selectedDates]);
+  const comparisonData = useMemo(() => showingComparison ? comparePeriod(reportPeriod, selectedDates, analysisQuickPair) : null,
+    [showingComparison, comparePeriod, reportPeriod.start, reportPeriod.end, reportPeriod.today, selectedDates, analysisQuickPair]);
   const overviewOptions = useMemo(() => overviewCatalog(buildColList(), customs, MK),
     [buildColList, customs, activeFunnel, FUNNEL_EVENTS, FUNNEL_SOURCES, FUNNEL_MILESTONES]);
   const metricByKey = useMemo(() => new Map(overviewOptions.map(metric => [metric.key, metric])), [overviewOptions]);
   const chosenOverviewCards = useMemo(() => overviewSelection(overviewOptions, FUNNEL_EVENTS, userPreferences.overview_cards),
     [overviewOptions, FUNNEL_EVENTS, userPreferences.overview_cards]);
   const headlineCards = useMemo(() => view === "dash" && (!splitOn || briefMode === "overview")
-    ? overviewSummaries(chosenOverviewCards, viewMetrics, overviewPeriod, inVariantView) : [],
-    [view, briefMode, splitOn, chosenOverviewCards, viewMetrics, overviewPeriod.start, overviewPeriod.end, overviewPeriod.today, inVariantView]);
+    ? overviewSummaries(chosenOverviewCards, overviewRows, overviewPeriod, splitOn && selectedVariants.length > 0, splitOn ? selectedVariants : []) : [],
+    [view, briefMode, splitOn, chosenOverviewCards, overviewRows, overviewPeriod.start, overviewPeriod.end, overviewPeriod.today, selectedVariants]);
   const dayPairs = showingTrends ? reportingDays(viewMetrics, selectedDates, reportPeriod) : [];
   const effectiveRows = dayPairs.filter(d => d.row).map(d => d.row).reverse();
 
@@ -1404,7 +1419,16 @@ export default function App() {
   };
 
   useEffect(() => {
-    const restore = () => { setView(initialPage()); setSelectedDay(initialDay()); setBriefMode(initialComparisonMode("dash", "overview")); setAnalysisMode(initialComparisonMode("analysis", "trends")); setOverviewScope(initialOverviewScope()); setLeadingMetric(null); };
+    const restore = () => {
+      const page = initialPage();
+      setView(page);
+      setSelectedDay(initialDay());
+      setBriefMode(initialComparisonMode("dash", "overview"));
+      setAnalysisMode(initialComparisonMode("analysis", "trends"));
+      setOverviewScope(initialOverviewScope());
+      if (page === "dash") setSelectedVariants(initialOverviewVariants());
+      setLeadingMetric(null);
+    };
     window.addEventListener("popstate", restore);
     return () => window.removeEventListener("popstate", restore);
   }, []);
@@ -1419,6 +1443,8 @@ export default function App() {
     else url.searchParams.delete("compare");
     if (view === "dash" && overviewFilter !== "day") url.searchParams.set("period", overviewFilter);
     else url.searchParams.delete("period");
+    if (view === "dash" && splitOn && selectedVariants.length) url.searchParams.set("arms", selectedVariants.join(","));
+    else url.searchParams.delete("arms");
     for (const [index, key] of ["from", "to"].entries()) {
       if (view === "dash" && overviewFilter === "custom") {
         url.searchParams.set(key, new Date(dayTime(overviewScope.range[index])).toISOString().slice(0, 10));
@@ -1433,7 +1459,7 @@ export default function App() {
       else history.pushState(null, "", url);
     }
     document.title = (pageName(view) || "Performance") + " · Shumard Analytics";
-  }, [view, selectedDay, briefMode, comparingVariants, splitOn, overviewScope, session, authLoading, recoveryMode]);
+  }, [view, selectedDay, briefMode, comparingVariants, splitOn, selectedVariants, overviewScope, session, authLoading, recoveryMode]);
   if (authLoading || (session && loading && !recoveryMode)) return null; // The startup mark in index.html remains visible while #root is empty.
   if (!session || recoveryMode) return <>
     <Access recovery={!!session && recoveryMode} invite={LANDED_FROM_INVITE}
@@ -1501,7 +1527,9 @@ export default function App() {
   function analyzeTrend(key, date, period) {
     const end = period?.end ?? dayTime(date);
     changeReportScope("custom", [pickerDay(period?.start ?? end - 13 * DAY), pickerDay(end)]);
-    setAnalysisMode("trends");
+    const pair = splitOn && selectedVariants.length === 2 ? selectedVariants : null;
+    setAnalysisQuickPair(pair);
+    setAnalysisMode(pair ? "variants" : "trends");
     setAnalysisMetricKey(key === "total_purchases" ? "purchases" : key);
     navigateTo("analysis");
   }
@@ -1540,11 +1568,12 @@ export default function App() {
       funnel={activeFunnel} onFunnel={switchFunnel} isAdmin={isAdmin} account={session.user.email || "Account"}
       actions={accountActions} quickOpen={quickInsightsOpen} onQuick={event => {quickChatTriggerRef.current=event.currentTarget;setQuickInsightsOpen(true);}} onRefresh={refreshWebhook}>
     {dataError && ["dash","records","analysis"].includes(view) && <div role="alert" className="v4-load-error">Daily metrics could not be refreshed. <button onClick={() => loadData()}>Try again</button></div>}
-    {view === "dash" && <Daybook key={activeFunnel} rows={viewMetrics} today={today} mode={briefMode} onMode={setBriefMode} metricPreference={comparisonMetricPreference} variantPreference={variantPreference} comparePeriod={splitOn ? comparePeriod : null} columns={dayColumns} getValues={recordValues}
+    {view === "dash" && <Daybook key={activeFunnel} rows={overviewRows} today={today} mode={briefMode} onMode={setBriefMode} metricPreference={comparisonMetricPreference} variantPreference={variantPreference} comparePeriod={splitOn ? comparePeriod : null} columns={dayColumns} getValues={recordValues}
+      selectedVariants={selectedVariants} onToggleVariant={toggleOverviewVariant}
       period={overviewPeriod} periodFilter={overviewFilter} onPeriodChange={changeOverviewPeriod}
       headlineCards={headlineCards} getCardValue={(card, row) => card.getValue(row)} onEditCards={() => setOverviewEditorScope(preferenceScope)}
       events={FUNNEL_META[activeFunnel]?.events ?? FUNNEL_EVENTS} activeFunnel={activeFunnel} selectedDay={selectedDay} onSelectDay={date => { setSelectedDay(date); changeOverviewPeriod("day"); }} initialMetricKey={leadingMetric?.key} leadingMetric={leadingMetric}
-      onOpenRecords={openOverviewRecords} onOpenAnalysis={analyzeTrend} onEditDay={editDay} isAdmin={isAdmin} variantControl={variantControl} />}
+      onOpenRecords={openOverviewRecords} onOpenAnalysis={analyzeTrend} onEditDay={editDay} isAdmin={isAdmin} />}
     {view === "records" && <Records archivePosition={archivePosition} rows={tableRows} today={today} columns={visibleMetricColumns} pinnedColumns={pinnedColumns} getValues={recordValues}
       selectedDates={selectedDates} onSelect={toggleRowSelection} onClear={clearSelection} onAnalyze={() => navigateTo("analysis")}
       onOpenDay={openDay} onEdit={editDay} onFinalize={finalizeDay} onDelete={setDelConfirm} onRecalculate={recalcSpend}
@@ -1553,7 +1582,7 @@ export default function App() {
       rows={effectiveRows} events={FUNNEL_META[activeFunnel]?.events ?? FUNNEL_EVENTS} period={reportPeriod} selection={selectedDates.size}
       formatValue={formatSummaryVal} onEdit={() => setSummaryEditorScope(preferenceScope)} metricPreference={comparisonMetricPreference} variantPreference={variantPreference} onOpenDay={openDay} compareData={comparisonData}
       mode={comparingVariants ? "variants" : "trends"} onMode={setAnalysisMode} splitOn={splitOn}
-      controls={<>{periodControl}{!comparingVariants && variantControl}</>} onClearSelection={clearSelection} />}
+      initialVariants={analysisQuickPair} controls={<>{periodControl}{!comparingVariants && variantControl}</>} onClearSelection={clearSelection} />}
     {view === "entry" && isAdmin && <EntryEditor key={activeFunnel + (editRow?.date || "new")} initial={editRow} onSubmit={submitEntry}
       onCancel={() => {setEditRow(null);setView("dash");}} events={FUNNEL_EVENTS} sources={FUNNEL_SOURCES} milestones={FUNNEL_MILESTONES} today={today} />}
     {view === "custom-list" && isAdmin && <MetricSettings customs={customs} onAdd={() => {setEditCM(null);setView("custom");}}

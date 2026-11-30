@@ -16,6 +16,14 @@ function compare(rows, options = {}) {
 }
 const metric = (report, id) => report.metrics.find(item => item.id === id);
 
+test("a pair opened from Overview retains an explicitly selected C with no observations", () => {
+  const rows = [{ date: dates[2], variants: { A: { registrations: 3 } } }];
+  assert.equal(compare(rows).variants.some(arm => arm.id === "C"), false);
+  const report = compare(rows, { includeVariants: ["C", "A"] });
+  assert.ok(report.variants.some(arm => arm.id === "C"));
+  assert.deepEqual([metric(report, "registrations").values.C.value, metric(report, "registrations").values.C.days], [null, 0]);
+});
+
 test("updates legacy traffic labels without renaming a custom card", () => {
   assert.equal(trafficMetricLabel("fb_link_clicks", "Reg. Page Visits"), AD_LINK_CLICKS);
   assert.equal(trafficMetricLabel("reg_page_visits", "Page Views"), TRACKED_VISITORS);

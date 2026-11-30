@@ -32,6 +32,8 @@ import {
 } from "@/components/ui/popover";
 import { DAY, dayKey, dayTime, periodLabel } from "../reporting-period";
 import "./daybook.css";
+import "./overview-card-pairs.css";
+import "./overview-rail.css";
 
 const dateFormat = (options) =>
   new Intl.DateTimeFormat("en-US", { timeZone: "UTC", ...options });
@@ -104,12 +106,38 @@ function usePhoneLayout() {
   return phone;
 }
 
+const overviewArms = [
+  ["all", "ALL", "All variants"],
+  ["A", "A", "Variant A"],
+  ["B", "B", "Variant B"],
+  ["C", "C", "Variant C"],
+  ["undetected", "U", "Undetected"],
+];
+
+function OverviewVariantRail({ selected, onToggle }) {
+  const hintId = useId();
+  return (
+    <div className="db-arm-rail" role="group" aria-label="Overview variants" aria-describedby={hintId}>
+      <span className="sr-only" id={hintId}>Choose up to two variants to compare their metrics. All shows the funnel totals.</span>
+      {overviewArms.map(([id, short, name]) => (
+        <button key={id} type="button" data-arm={id} aria-label={name} title={name}
+          aria-pressed={id === "all" ? selected.length === 0 : selected.includes(id)}
+          onClick={() => onToggle(id)}>
+          {short}
+        </button>
+      ))}
+    </div>
+  );
+}
+
 function DateNavigation({
   selected,
   todayTime,
   firstTime,
   onSelect,
-  variantControl,
+  selectedVariants,
+  onToggleVariant,
+  showVariantRail,
   phone,
   period,
   filter,
@@ -118,7 +146,7 @@ function DateNavigation({
   const single = filter === "day";
   const [calendarOpen, setCalendarOpen] = useState(false);
   const dateId = useId();
-  const pageSize = 7;
+  const pageSize = 3;
   // Page the strip backwards from today's business date.
   // Stepping a single day keeps the remaining targets stationary within the page.
   const pageEnd =
@@ -139,27 +167,10 @@ function DateNavigation({
         >
           <CalendarDays size={16} aria-hidden="true" />
           {phone ? (
-            <span
-              className="db-jump-copy"
-              id={dateId}
-              aria-live="polite"
-              aria-atomic="true"
-            >
-              <time
-                dateTime={new Date(selected).toISOString().slice(0, 10)}
-                aria-current="date"
-                aria-label={longDate.format(selected)}
-              >
-                {phoneDate.format(selected)}
-              </time>
-              <span className="db-jump-meta">
-                <span>
-                  {selected === todayTime
-                    ? "Today · Pacific time"
-                    : "Pacific time"}
-                </span>
-              </span>
-            </span>
+            <time className="db-jump-date" id={dateId} dateTime={new Date(selected).toISOString().slice(0, 10)}
+              aria-label={longDate.format(selected) + ", Pacific time"} aria-live="polite">
+              {shortDate.format(selected)} <small aria-hidden="true">PT</small>
+            </time>
           ) : (
             <span>Jump to date</span>
           )}
@@ -200,108 +211,69 @@ function DateNavigation({
       </PopoverContent>
     </Popover>
   );
+  const previous = (
+    <Button variant="ghost" className="db-step" aria-label="Previous day"
+      disabled={selected <= firstTime} onClick={() => onSelect(selected - DAY)}>
+      <ChevronLeft aria-hidden="true" />
+    </Button>
+  );
+  const next = (
+    <Button variant="ghost" className="db-step" aria-label="Next day"
+      disabled={selected >= todayTime} onClick={() => onSelect(selected + DAY)}>
+      <ChevronRight aria-hidden="true" />
+    </Button>
+  );
   return (
     <>
       <header className="db-mast">
         <div>
           <h1>Overview</h1>
-          {!phone && (
+          {!phone && single && (
             <div className="db-dateline" aria-live="polite" aria-atomic="true">
-              <span>
-                {single
-                  ? longDate.format(selected)
-                  : periodLabel(period.start, period.end, true)}
-              </span>
+              <span>{longDate.format(selected)}</span>
               <span className="db-zone">Pacific time</span>
             </div>
           )}
         </div>
-        <OverviewPeriods
-          filter={filter}
-          period={period}
-          onChange={onPeriodChange}
-        />
-        <div className="db-mast-tools">
-          {variantControl}
-          {single && !phone && datePicker}
-        </div>
+        <OverviewPeriods filter={filter} period={period} onChange={onPeriodChange} />
+        {single && <div className="db-mast-tools db-mast-date">
+          {phone && previous}
+          {datePicker}
+          {phone && next}
+        </div>}
       </header>
-      <div className="db-date-rail">
-        <div
-          className="db-date-track"
-          data-open={single}
-          aria-hidden={!single || undefined}
-          inert={!single}
-        >
-          <div className="db-date-clip">
-            <nav className="db-days" aria-label="Browse overview days">
-              <Button
-                variant="ghost"
-                className="db-step"
-                aria-label="Previous day"
-                disabled={selected <= firstTime}
-                onClick={() => onSelect(selected - DAY)}
-              >
-                <ChevronLeft aria-hidden="true" />
-              </Button>
-              {phone ? (
-                datePicker
-              ) : (
-                <div
-                  className="db-day-list"
-                  style={{ "--db-page-size": pageSize }}
-                >
-                  {days.map((time) => (
-                    <button
-                      className="db-date"
-                      type="button"
-                      key={time}
+      <div className="db-overview-rail" data-paired={showVariantRail || undefined}>
+        <div className="db-rail-dates">
+          <div className="db-date-track" data-open={single} aria-hidden={!single || undefined} inert={!single}>
+            <div className="db-date-clip">
+              <nav className="db-days" aria-label="Browse overview days">
+                {!phone && previous}
+                <div className="db-day-list" style={{ "--db-page-size": pageSize }}>
+                  {days.map(time => (
+                    <button className="db-date" type="button" key={time}
                       aria-label={longDate.format(time)}
                       aria-current={time === selected ? "date" : undefined}
-                      disabled={time < firstTime}
-                      onClick={() => onSelect(time)}
-                    >
-                      <span className="db-dow">{weekDay.format(time)}</span>
-                      <span className="db-day-number">
-                        {new Date(time).getUTCDate()}
-                      </span>
-                      {time === todayTime && (
-                        <span className="db-today" aria-label="Today">
-                          Today
-                        </span>
-                      )}
+                      disabled={time < firstTime} onClick={() => onSelect(time)}>
+                      <span className="db-dow">{time === todayTime ? "Today" : weekDay.format(time)}</span>
+                      <span className="db-day-number">{new Date(time).getUTCDate()}</span>
                     </button>
                   ))}
                 </div>
-              )}
-              <Button
-                variant="ghost"
-                className="db-step"
-                aria-label="Next day"
-                disabled={selected >= todayTime}
-                onClick={() => onSelect(selected + DAY)}
-              >
-                <ChevronRight aria-hidden="true" />
-              </Button>
-            </nav>
+                {!phone && next}
+              </nav>
+            </div>
           </div>
-        </div>
-        {phone && (
-          <div
-            className="db-date-track"
-            data-open={!single}
-            aria-hidden={single || undefined}
-            inert={single}
-          >
+          <div className="db-date-track" data-open={!single} aria-hidden={single || undefined} inert={single}>
             <div className="db-date-clip">
               <div className="db-range-span" aria-live="polite">
-                <CalendarDays aria-hidden="true" size={16} />
+                <CalendarDays size={15} aria-hidden="true" />
                 <span>{periodLabel(period.start, period.end, true)}</span>
                 <small>Pacific time</small>
               </div>
             </div>
           </div>
-        )}
+        </div>
+        {showVariantRail && <OverviewVariantRail selected={selectedVariants} onToggle={onToggleVariant} />}
       </div>
     </>
   );
@@ -324,6 +296,35 @@ function MiniSeries({ values }) {
   );
 }
 
+const compactArmNumber = new Intl.NumberFormat("en-US", {
+  notation: "compact", maximumSignificantDigits: 3,
+});
+const compactArmCurrency = new Intl.NumberFormat("en-US", {
+  style: "currency", currency: "USD", notation: "compact", maximumSignificantDigits: 3,
+});
+
+function OverviewArmValues({ arms, format }) {
+  return (
+    <span className="db-arm-values" style={{ "--arm-count": arms.length }}>
+      {arms.map(({ id, value, formatted, label, prior, coverage }) => {
+        const compact = Number.isFinite(value) && Math.abs(value) >= 1000 && formatted.length > 7
+          ? (format === "currency" ? compactArmCurrency : compactArmNumber).format(value) + (format === "percent" ? "%" : "")
+          : null;
+        return (
+          <span key={id} className="db-arm-cell" data-variant={id} title={[label, prior, coverage].filter(Boolean).join(" · ")}>
+            <span className="db-arm-label">{id === "undetected" ? "U" : id}</span>
+            <strong className="db-arm-value" title={formatted} style={{ "--digits": formatted.length || 1 }}>
+              <span className="db-arm-exact">{formatted}</span>
+              {compact && <span className="db-arm-compact" aria-hidden="true" style={{ "--digits": compact.length }}>{compact}</span>}
+            </strong>
+            {(coverage || arms.length === 1) && <small className="db-arm-note">{coverage || prior}</small>}
+          </span>
+        );
+      })}
+    </span>
+  );
+}
+
 function HeadlineMetric({
   metric,
   period,
@@ -336,6 +337,16 @@ function HeadlineMetric({
   const Icon = cardIcon(metric.key);
   const format =
     metric.formatValue || ((value) => display(value, metric.format));
+  const priorLabel = single ? "Prior day" : "Prior period";
+  const arms = metric.variantValues?.map(arm => ({
+    ...arm,
+    label: arm.id === "undetected" ? "Undetected" : "Variant " + arm.id,
+    formatted: format(arm.value),
+    prior: priorLabel + " " + format(arm.previous),
+    coverage: !single && Number.isFinite(arm.reportedCount) && arm.reportedCount < period.length
+      ? arm.reportedCount + "/" + period.length + " days" : null,
+  }));
+  const hasArms = !!arms?.length;
   const delta = metric.delta;
   const trendIcon =
     delta > 0 ? <ArrowUpRight /> : delta < 0 ? <ArrowDownRight /> : null;
@@ -378,25 +389,32 @@ function HeadlineMetric({
       type="button"
       className="db-kpi"
       aria-pressed={active}
-      aria-label={`Show ${metric.label} trend, ${metric.value}`}
+      aria-label={`Show ${metric.label} trend, ${hasArms ? arms.map(arm => arm.label + " " + arm.formatted).join(", ") : metric.value}`}
+      aria-description={hasArms ? arms.map(arm => [arm.label, arm.prior, arm.coverage].filter(Boolean).join(", ")).join(". ") : undefined}
       onClick={onClick}
     >
       <span className="db-kpi-label">
         <Icon aria-hidden="true" size={15} />
         {metric.label}
       </span>
-      <span className="db-kpi-main">
-        <strong style={{ "--value-length": String(metric.value).length }}>
-          {metric.value}
-        </strong>
-        {!series.some((value) => value < 0) && <MiniSeries values={series} />}
-      </span>
-      <span className="db-kpi-note">{comparison}</span>
+      {hasArms ? (
+        <OverviewArmValues arms={arms} format={metric.format} />
+      ) : (
+        <>
+          <span className="db-kpi-main">
+            <strong style={{ "--value-length": String(metric.value).length }}>
+              {metric.value}
+            </strong>
+            {!series.some((value) => value < 0) && <MiniSeries values={series} />}
+          </span>
+          <span className="db-kpi-note">{comparison}</span>
+        </>
+      )}
     </button>
   );
 }
 
-function EventVolume({ events, rows, single }) {
+function EventVolume({ events, rows, single, combinedLabel }) {
   const titleId = useId();
   const byKey = new Map(
     events
@@ -429,6 +447,7 @@ function EventVolume({ events, rows, single }) {
             {single
               ? "People per event on this day"
               : `Totals from ${rows.length} reported ${rows.length === 1 ? "day" : "days"}`}
+            {combinedLabel && " · " + combinedLabel}
           </p>
         </div>
       </div>
@@ -451,6 +470,7 @@ function EventVolume({ events, rows, single }) {
 
 function DayDetail({
   row,
+  combinedLabel,
   columns,
   getValues,
   isAdmin,
@@ -501,13 +521,15 @@ function DayDetail({
         <div className="db-record-tools">
           {isAdmin && row && (
             <Button
-              className="db-foot-button"
+              className="db-foot-button db-edit-entry"
               size="sm"
               variant="ghost"
+              aria-label="Edit entry"
+              title="Edit entry"
               onClick={() => onEditDay(row)}
             >
               <Pencil size={14} />
-              Edit entry
+              <span>Edit entry</span>
             </Button>
           )}
           <Button
@@ -522,6 +544,7 @@ function DayDetail({
       </div>
       {expanded && (
         <div id={regionId} className="db-detail-body">
+          {combinedLabel && <p className="db-detail-scope">{combinedLabel}</p>}
           {ordered.length ? (
             <dl>
               {ordered.map((column) => (
@@ -561,6 +584,7 @@ function DayDetail({
 
 function PeriodRecords({
   rows,
+  combinedLabel,
   period,
   metric,
   onSelect,
@@ -605,6 +629,7 @@ function PeriodRecords({
       </div>
       {expanded && (
         <div id={regionId} className="db-period-records">
+          {combinedLabel && <p className="db-detail-scope">{combinedLabel}</p>}
           <div className="db-period-record-head">
             <span>Reporting day</span>
             <span>{metric?.label}</span>
@@ -638,7 +663,8 @@ export default function Daybook({
   onOpenAnalysis,
   onEditDay,
   isAdmin,
-  variantControl,
+  selectedVariants = [],
+  onToggleVariant,
   selectedDay,
   onSelectDay,
   initialMetricKey,
@@ -703,9 +729,13 @@ export default function Daybook({
     if (!single) onPeriodChange("day");
     onSelectDay(date);
   };
+  const combinedLabel = selectedVariants.length === 2
+    ? selectedVariants.map(id => id === "undetected" ? "U" : id).join(" + ") + " combined"
+    : null;
   const details = single ? (
     row && (
       <DayDetail
+        combinedLabel={combinedLabel}
         key={period.end + (requestedKey ?? leadingMetric?.label ?? "")}
         row={row}
         columns={columns}
@@ -719,6 +749,7 @@ export default function Daybook({
     )
   ) : (
     <PeriodRecords
+      combinedLabel={combinedLabel}
       key={period.start + "-" + period.end}
       rows={inRange}
       period={period}
@@ -775,7 +806,7 @@ export default function Daybook({
       )}
       {leadDetail && details}
       <div className={"db-panels" + (!metric ? " db-events-only" : "")}>
-        <EventVolume events={events} rows={inRange} single={single} />
+        <EventVolume events={events} rows={inRange} single={single} combinedLabel={combinedLabel} />
         {metric && (
           <OverviewTrend
             key={[metric.key, single, period.start, period.end].join("-")}
@@ -820,9 +851,9 @@ export default function Daybook({
         filter={periodFilter}
         period={period}
         onPeriodChange={onPeriodChange}
-        variantControl={
-          mode === "variants" && comparePeriod ? null : variantControl
-        }
+        selectedVariants={selectedVariants}
+        onToggleVariant={onToggleVariant}
+        showVariantRail={!!comparePeriod && mode !== "variants"}
         onSelect={(time) => onSelectDay(dayKey(time))}
       />
       {comparePeriod ? (

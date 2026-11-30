@@ -35,6 +35,22 @@ function niceLimit(value) {
   );
 }
 
+function TrendBar({ sample, partial, low, scale }) {
+  const base = (Math.min(0, sample.value ?? 0) - low) * scale + "%";
+  const mark = sample.value === null
+    ? <span className="db-bar-gap" style={{ bottom: base }} />
+    : <span className="db-bar" data-partial={partial || undefined} style={{
+        bottom: base, height: "max(2px, " + Math.abs(sample.value) * scale + "%)",
+      }} />;
+  return sample.id
+    ? <span className="db-chart-arm-slot" data-variant={sample.id} aria-hidden="true">{mark}</span>
+    : mark;
+}
+
+function armLabel(id) {
+  return id === "undetected" ? "Undetected" : "Variant " + id;
+}
+
 export default function OverviewTrend({
   metric,
   rows,
@@ -55,6 +71,7 @@ export default function OverviewTrend({
           ? "month"
           : "year";
   const buckets = useMemo(() => {
+    const ids = metric.variantValues?.length ? metric.variantValues.map(arm => arm.id) : [null];
     const source = rows
       .map((row) => ({ row, time: dayTime(row.date) }))
       .filter((p) => p.time >= start && p.time <= period.end)
@@ -67,39 +84,44 @@ export default function OverviewTrend({
       const points = [];
       while (index < source.length && source[index].time <= end)
         points.push(source[index++].row);
-      const available = points.filter((row) =>
-        metric.canRead
-          ? metric.canRead(row)
-          : Number.isFinite(getCardValue(metric, row)),
-      );
-      const value = !points.length
-        ? null
-        : unit === "day"
-          ? getCardValue(metric, points[0])
-          : metric.aggregate(points);
+      const samples = ids.map(id => {
+        const records = id ? points.map(row => row.variants?.[id]).filter(Boolean) : points;
+        const days = records.filter(row => metric.canRead
+          ? metric.canRead(row) : Number.isFinite(getCardValue(metric, row))).length;
+        let value = null;
+        if (records.length) {
+          value = unit === "day" ? getCardValue(metric, records[0]) : metric.aggregate(records);
+        }
+        return { id, value: Number.isFinite(value) ? value : null, days };
+      });
       buckets.push({
         time,
         end,
-        value: Number.isFinite(value) ? value : null,
-        days: available.length,
+        samples,
         expected: (end - time) / DAY + 1,
       });
       time = next;
     }
     return buckets;
   }, [rows, metric, unit, start, period.end, getCardValue]);
-  const values = buckets.map((b) => b.value).filter(Number.isFinite);
+  const values = buckets.flatMap(b => b.samples.map(s => s.value)).filter(Number.isFinite);
   const low = -niceLimit(Math.abs(Math.min(0, ...values)));
   const high = niceLimit(Math.max(0, ...values)) || (low < 0 ? 0 : 2);
   const scale = 100 / (high - low);
   const active = Math.min(hovered ?? buckets.length - 1, buckets.length - 1);
   const focus = buckets[active];
+  const primary = focus.samples[0];
+  const variantChart = !!primary.id;
   const format = (value) =>
     metric.formatValue
       ? metric.formatValue(value)
       : display(value, metric.format);
   const describe = (b) =>
     b.end === b.time ? short.format(b.time) : periodLabel(b.time, b.end);
+  const describeSamples = (bucket) => bucket.samples.map(sample => {
+    const amount = sample.value === null ? "unavailable" : format(sample.value);
+    return sample.id ? armLabel(sample.id) + " " + amount : amount;
+  }).join(", ");
   const axisValue = (v) =>
     (v < 0 ? "−" : "") +
     (metric.format === "currency" ? "$" : "") +
@@ -184,13 +206,8 @@ export default function OverviewTrend({
             <button
               type="button"
               key={b.time}
-              aria-label={
-                describe(b) +
-                ", " +
-                metric.label +
-                ": " +
-                (b.value === null ? "unavailable" : format(b.value))
-              }
+              aria-label={describe(b) + ", " + metric.label + ": " + describeSamples(b)}
+              title={variantChart ? describe(b) + " · " + describeSamples(b) : undefined}
               tabIndex={i === active ? 0 : -1}
               data-active={i === active || undefined}
               onFocus={() => setHovered(i)}
@@ -198,23 +215,10 @@ export default function OverviewTrend({
               onMouseEnter={() => setHovered(i)}
               onClick={() => setHovered(i)}
             >
-              {b.value === null ? (
-                <span
-                  className="db-bar-gap"
-                  style={{ bottom: -low * scale + "%" }}
-                />
-              ) : (
-                <span
-                  className="db-bar"
-                  data-partial={
-                    b.end === period.today || b.days < b.expected || undefined
-                  }
-                  style={{
-                    bottom: (Math.min(0, b.value) - low) * scale + "%",
-                    height: "max(2px, " + Math.abs(b.value) * scale + "%)",
-                  }}
-                />
-              )}
+              {b.samples.map(s => (
+                <TrendBar key={s.id ?? "all"} sample={s} low={low} scale={scale}
+                  partial={b.end === period.today || s.days < b.expected} />
+              ))}
             </button>
           ))}
         </div>
@@ -232,18 +236,27 @@ export default function OverviewTrend({
           ))}
         </div>
       </div>
-      <div className="db-chart-foot" aria-live="polite">
+      <div className="db-chart-foot" data-variant-chart={variantChart || undefined} aria-live="polite">
         <span>
-          <i aria-hidden="true" />
+          {!variantChart && <i aria-hidden="true" />}
           {describe(focus)}
           {focus.end === period.today ? " so far" : ""}
-          {focus.days > 0 && focus.days < focus.expected
-            ? " · " + focus.days + " of " + focus.expected + " days"
+          {!variantChart && primary.days > 0 && primary.days < focus.expected
+            ? " · " + primary.days + " of " + focus.expected + " days"
             : ""}
         </span>
-        <strong>
-          {focus.value === null ? "No reported value" : format(focus.value)}
-        </strong>
+        {variantChart ? (
+          <span className="db-chart-arm-readings">
+            {focus.samples.map(s => (
+              <span className="db-chart-arm-reading" key={s.id} data-variant={s.id} title={armLabel(s.id)}>
+                <i aria-hidden="true" />
+                {s.id === "undetected" ? "U" : s.id}
+                <strong>{s.value === null ? "—" : format(s.value)}</strong>
+                {focus.expected > 1 && s.days < focus.expected && <small>{s.days}/{focus.expected} days</small>}
+              </span>
+            ))}
+          </span>
+        ) : <strong>{primary.value === null ? "No reported value" : format(primary.value)}</strong>}
       </div>
     </section>
   );

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { overviewCatalog, overviewSelection, overviewSummaries } from "../frontend/overview-cards.js";
+import { overviewCatalog, overviewSelection, overviewSummaries, projectVariantRows } from "../frontend/overview-cards.js";
 import { reportingWindow } from "../frontend/reporting-period.js";
 
 const fields = ["fb_spend", "fb_link_clicks", "reg_page_visits", "registrations", "attended", "purchases", "total_purchases"];
@@ -17,6 +17,33 @@ function catalog(extra = []) {
   return overviewCatalog(columns, metrics, fields);
 }
 const find = key => catalog().find(card => card.key === key);
+
+test("paired Overview metrics use independent buckets, weighted rates and the actual prior window", () => {
+  const rows = [
+    { date: "11/30/2026", registrations: 100, variants: {
+      A: { registrations: 3, attended: 2, fb_spend: 0, purchases: 0 },
+      B: { registrations: 9, attended: 8, purchases: 4 },
+    } },
+    { date: "11/29/2026", variants: {
+      A: { registrations: 7, attended: 1, fb_spend: 10 },
+      B: { registrations: 1, attended: 0 },
+    } },
+  ];
+  const projected = projectVariantRows(rows, ["A", "B"], fields);
+  assert.strictEqual(projectVariantRows(rows, [], fields), rows);
+  assert.equal(projected[0].registrations, 12);
+  assert.equal(projected[0].total_purchases, 4);
+  assert.equal(projected[0].fb_spend, null);
+  const day = reportingWindow("custom", [new Date(2026, 10, 30), new Date(2026, 10, 30)], "11/30/2026");
+  const [spend] = overviewSummaries([find("fb_spend")], projected, day, true, ["A", "B"]);
+  assert.deepEqual(spend.variantValues, [
+    { id: "A", value: 0, previous: 10, reportedCount: 1 },
+    { id: "B", value: null, previous: null, reportedCount: 0 },
+  ]);
+  const range = reportingWindow("custom", [new Date(2026, 10, 29), new Date(2026, 10, 30)], "11/30/2026");
+  const [rate] = overviewSummaries([find("cm:rate")], projected, range, true, ["A", "B"]);
+  assert.deepEqual(rate.variantValues.map(arm => arm.value), [30, 80]);
+});
 
 test("workspace defaults use configured funnel events and honor empty or reordered personal choices", () => {
   const options = catalog();

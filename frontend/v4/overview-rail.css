@@ -1,0 +1,111 @@
+.daybook {
+  --db-variant-a: #2454b0;
+  --db-variant-b: #804095;
+  --db-variant-c: #067365;
+  --db-variant-undetected: #755322;
+}
+.db-overview-rail {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  width: min(100%, 42rem);
+}
+.db-overview-rail[data-paired] {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: clamp(12px, 3vw, 48px);
+  width: 100%;
+}
+.db-rail-dates { min-width: 0; }
+.db-overview-rail .db-days, .db-arm-rail, .db-overview-rail .db-range-span {
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  padding: 3px;
+  border: 1px solid var(--db-line);
+  border-radius: 9px;
+  background: #fff;
+}
+.db-overview-rail .db-date, .db-arm-rail button {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-direction: row;
+  gap: 5px;
+  min-width: 0;
+  min-height: 36px;
+  padding: 0 4px;
+  border: 0;
+  border-radius: 6px;
+  line-height: 1;
+}
+.db-overview-rail .db-day-list { gap: 3px; }
+.db-overview-rail .db-step { width: 32px; height: 36px; }
+.db-overview-rail .db-dow { font-size: 12px; }
+.db-overview-rail .db-day-number { font-size: 15px; }
+.db-arm-rail { min-width: 0; }
+.db-arm-rail button {
+  flex: 1;
+  background: transparent;
+  color: var(--db-muted);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.db-arm-rail button:hover { background: #f4f5f8; }
+.db-arm-rail button:focus-visible { outline-offset: -3px; }
+.db-arm-rail [aria-pressed="true"] { background: var(--arm-ink, var(--db-blue)); color: #fff; }
+.db-arm-rail [aria-pressed="true"]:hover { background: var(--arm-ink, var(--db-blue)); }
+.db-arm-rail button[aria-pressed="true"]:focus-visible,
+.db-overview-rail .db-date[aria-current="date"]:focus-visible { outline-color: white; outline-offset: -3px; }
+.db-arm-rail [data-arm="A"] { --arm-ink: var(--db-variant-a); }
+.db-arm-rail [data-arm="B"] { --arm-ink: var(--db-variant-b); }
+.db-arm-rail [data-arm="C"] { --arm-ink: var(--db-variant-c); }
+.db-arm-rail [data-arm="undetected"] { --arm-ink: var(--db-variant-undetected); }
+.db-overview-rail .db-range-span {
+  min-height: 44px;
+  padding-inline: 10px;
+  justify-content: center;
+  gap: 8px;
+  color: var(--db-ink);
+  font-size: 13px;
+  line-height: 1.2;
+}
+.db-range-span svg { flex: none; color: var(--db-muted); }
+.db-range-span small { color: var(--db-muted); font-size: 11px; }
+
+@media (max-width: 735px) {
+  .db-overview-rail {
+    position: sticky;
+    top: 0;
+    z-index: 4;
+    width: 100%;
+    background: #fff;
+  }
+  .db-overview-rail[data-paired] {
+    grid-template-columns: minmax(0, 0.95fr) minmax(0, 1.05fr);
+    gap: clamp(6px, 1.5vw, 12px);
+  }
+  .db-overview-rail .db-days, .db-arm-rail { padding: 2px; gap: 1px; }
+  .db-overview-rail .db-day-list { gap: 1px; }
+  .db-overview-rail .db-date { flex-direction: column; gap: 2px; }
+  .db-overview-rail .db-date, .db-arm-rail button { min-height: 44px; padding: 0 1px; }
+  .db-overview-rail .db-dow { font-size: 10px; }
+  .db-overview-rail .db-day-number { font-size: 14px; }
+  .db-arm-rail button { font-size: 12px; }
+  .db-mast-date { gap: 0; }
+  .db-mast-date .db-step { width: 32px; padding: 0; }
+  .db-mast-date .db-jump { padding-inline: 3px; gap: 4px; }
+  .db-jump-date { font-size: 12px; color: var(--db-ink); }
+  .db-jump-date small { font-size: 10px; color: var(--db-muted); }
+  .db-overview-rail .db-range-span {
+    flex-wrap: wrap;
+    align-content: center;
+    min-height: 50px;
+    gap: 2px 5px;
+    padding: 3px;
+    font-size: 12px;
+  }
+  .db-overview-rail[data-paired] .db-range-span svg { display: none; }
+  .db-overview-rail[data-paired] .db-range-span small { flex-basis: 100%; font-size: 10px; }
+}

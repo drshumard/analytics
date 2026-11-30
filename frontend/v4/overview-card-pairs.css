@@ -1,0 +1,79 @@
+.db-arm-values {
+  display: grid;
+  grid-row: span 2;
+  grid-template-columns: repeat(var(--arm-count), minmax(0, 1fr));
+  column-gap: clamp(4px, .8vw, 12px);
+  min-width: 0;
+  align-self: start;
+}
+
+.db-arm-cell {
+  display: grid;
+  container: overview-arm / inline-size;
+  min-width: 0;
+  align-content: start;
+  gap: 3px;
+  color: var(--arm-ink);
+}
+.daybook [data-variant="A"] { --arm-ink: var(--db-variant-a, #2454b0); }
+.daybook [data-variant="B"] { --arm-ink: var(--db-variant-b, #804095); }
+.daybook [data-variant="C"] { --arm-ink: var(--db-variant-c, #067365); }
+.daybook [data-variant="undetected"] { --arm-ink: var(--db-variant-undetected, #755322); }
+
+.db-arm-label {
+  font-size: 10px;
+  line-height: 1.2;
+  font-weight: 650;
+}
+.db-arm-value {
+  display: block;
+  font-variant-numeric: tabular-nums;
+  font-weight: 550;
+  letter-spacing: -.055em;
+  line-height: 1.12;
+  overflow-wrap: anywhere;
+}
+.db-arm-exact, .db-arm-compact {
+  font-size: clamp(12px, calc(156cqi / var(--digits)), var(--value-size));
+}
+.db-arm-compact { display: none; }
+.db-arm-note {
+  color: var(--db-muted);
+  font-size: 10px;
+  line-height: 1.25;
+}
+
+/* Only abbreviate long values in narrow half-cards. Hover and accessible names
+   keep the exact number at every width. */
+@container overview-arm (max-width: 85px) {
+  .db-arm-exact:has(+ .db-arm-compact) { display: none; }
+  .db-arm-compact { display: inline; }
+}
+
+.db-chart-arm-slot {
+  display: block;
+  position: relative;
+  width: min(35%, 16px);
+  height: 100%;
+}
+.db-chart-arm-slot + .db-chart-arm-slot { margin-left: 1px; }
+.db-chart-arm-slot:only-child { width: min(64%, 26px); }
+.db-bars button .db-chart-arm-slot > span {
+  width: 100%;
+  max-width: none;
+  left: 0;
+}
+.db-bars button .db-chart-arm-slot > .db-bar,
+.db-bars button[data-active] .db-chart-arm-slot > .db-bar {
+  background: var(--arm-ink);
+}
+.db-bars button .db-chart-arm-slot > .db-bar[data-partial],
+.db-bars button[data-active] .db-chart-arm-slot > .db-bar[data-partial] {
+  background: repeating-linear-gradient(-45deg, var(--arm-ink) 0 2px, color-mix(in srgb, var(--arm-ink) 32%, white) 2px 4px);
+}
+.db-chart-foot[data-variant-chart] { flex-wrap: wrap; gap: 5px 12px; }
+.db-chart-foot .db-chart-arm-readings { gap: 4px 14px; flex-wrap: wrap; }
+.db-chart-foot .db-chart-arm-reading { gap: 4px; color: var(--arm-ink); }
+.db-chart-arm-reading i { background: var(--arm-ink); }
+.db-chart-arm-reading strong { color: inherit; }
+.db-chart-arm-reading small { color: var(--db-muted); }

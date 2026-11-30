@@ -37,8 +37,8 @@ test("daily variant rates follow the selected date and baseline independently of
     await route.fulfill({ response, json: { data } });
   });
   await page.goto("/");
-  await page.getByRole("button", { name: "Variant: All variants" }).click();
-  await page.getByRole("menuitem", { name: "Variant B" }).click();
+  await page.getByRole("group", { name: "Overview variants" })
+    .getByRole("button", { name: "Variant B", exact: true }).click();
   await page.getByRole("tab", { name: "Compare variants" }).click();
   const card = page.getByRole("region", { name: "Registration efficiency" });
   await expect(card).toContainText("+20 pp");

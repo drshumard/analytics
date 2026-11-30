@@ -721,6 +721,7 @@ export default function Analysis({
   onEdit,
   onOpenDay,
   compareData,
+  initialVariants,
   metricPreference,
   variantPreference,
   mode,
@@ -789,7 +790,7 @@ export default function Analysis({
             {trends}
           </TabsContent>
           <TabsContent forceMount value="variants">
-            <VariantComparison data={compareData} metricPreference={metricPreference} variantPreference={variantPreference} />
+            <VariantComparison data={compareData} initialVariants={initialVariants} metricPreference={metricPreference} variantPreference={variantPreference} />
           </TabsContent>
         </Tabs>
       ) : (
