@@ -96,6 +96,7 @@ const emailSources = [
 ];
 const preferences = new Map();
 const comparisonDefaults = new Map();
+const accountMetadata = new Map();
 
 function paginate(items, params) {
   const offset = Math.max(0, Number(params.get("offset") || 0));
@@ -116,6 +117,26 @@ export async function previewApi(request, response, next) {
     response.end(JSON.stringify(data));
   }
 
+  if (pathname === "/api/design-preview/profile") {
+    const token = request.headers.authorization || "";
+    if (!/^Bearer local-design-preview-[\w-]+$/.test(token)) return json({ error: "Sign in required." }, 401);
+    const returning = process.env.DESIGN_PREVIEW_RETURNING_USERS === "true" &&
+      /^Bearer local-design-preview-(viewer|admin)$/.test(token);
+    const metadata = accountMetadata.get(token) ?? (returning ? { whats_new_v4: true } : {});
+    if (request.method === "GET") return json({ user_metadata: metadata });
+    if (request.method !== "PUT") return json({ error: "Unsupported method." }, 405);
+    let raw = "";
+    for await (const chunk of request) raw += chunk;
+    try {
+      const patch = JSON.parse(raw);
+      if (!patch || typeof patch !== "object" || Array.isArray(patch)) return json({ error: "Invalid metadata." }, 400);
+      const updated = { ...metadata, ...patch };
+      accountMetadata.set(token, updated);
+      return json({ user_metadata: updated });
+    } catch {
+      return json({ error: "Invalid metadata." }, 400);
+    }
+  }
   if (pathname === "/api/ab-test/comparison-defaults") {
     if (!request.headers.authorization?.startsWith("Bearer local-design-preview-")) return json({ error: "Sign in required." }, 401);
     if (!funnel) return json({ error: "Unknown preview workspace." }, 404);

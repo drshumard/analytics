@@ -14,6 +14,8 @@ import { overviewCatalog, overviewSelection, overviewSummaries } from "./overvie
 import { createFormulaEvaluator, formulaReferences } from "./metric-formulas.js";
 import Analysis from "./v4/Analysis";
 import useVariantDefaults from "./v4/useVariantDefaults";
+import WhatsNewTour from "./v4/WhatsNewTour";
+import useWhatsNewTour from "./v4/useWhatsNewTour";
 import Records from "./v4/Records";
 import { Workspace, pageName } from "./v4/Workspace";
 import { Activity, People, EmailReport } from "./v4/Reports";
@@ -576,6 +578,7 @@ export default function App() {
   const isMobile = useIsMobile();
   const [quickInsightsOpen, setQuickInsightsOpen] = useState(false);
   const mainRef = useRef(null);
+  const accountMenuRef = useRef(null);
   const quickChatTriggerRef = useRef(null);
   const [selectedDay, setSelectedDay] = useState(initialDay);
   const [briefMode, setBriefMode] = useState(() => initialComparisonMode("dash", "overview"));
@@ -601,6 +604,7 @@ export default function App() {
   // Password-recovery flow: arriving via a reset link must show a set-new-password
   // screen before the dashboard — otherwise the person never gets to choose one.
   const [recoveryMode, setRecoveryMode] = useState(LANDED_FROM_RECOVERY);
+  const tour = useWhatsNewTour(supabase.auth, recoveryMode ? null : session?.user);
   const [authNotice, setAuthNotice] = useState(AUTH_LINK_ERROR_MSG);
   const [newPass, setNewPass] = useState("");
   const [newPass2, setNewPass2] = useState("");
@@ -1532,6 +1536,7 @@ export default function App() {
     split={isAdmin && splitOn ? {start:abTestStart,startNow:startAbTestNow,clear:clearAbTest,map:()=>setRegMapOpen(true)} : null} />;
   const dayColumns = orderedCols.filter(c => c.type !== "base" || c.key !== "purchases");
   return <><Workspace mainRef={mainRef} view={view} onNavigate={navigateTo} options={workspaceOptions}
+      onWhatsNew={tour.show} accountMenuRef={accountMenuRef}
       funnel={activeFunnel} onFunnel={switchFunnel} isAdmin={isAdmin} account={session.user.email || "Account"}
       actions={accountActions} quickOpen={quickInsightsOpen} onQuick={event => {quickChatTriggerRef.current=event.currentTarget;setQuickInsightsOpen(true);}} onRefresh={refreshWebhook}>
     {dataError && ["dash","records","analysis"].includes(view) && <div role="alert" className="v4-load-error">Daily metrics could not be refreshed. <button onClick={() => loadData()}>Try again</button></div>}
@@ -1573,6 +1578,9 @@ export default function App() {
     {view === "worker" && isAdmin && <InsightsChat key={session.user.id + ":" + activeFunnel + ":worker"} flash={flash} activeFunnel={activeFunnel} userId={session.user.id} mode="worker" />}
         {view === "query" && isAdmin && <NewQuery key={activeFunnel} flash={flash} getAuthHeaders={getAuthHeaders} eventTypes={eventTypes} activeFunnel={activeFunnel} />}
     </Workspace>
+      <WhatsNewTour key={session.user.id} open={tour.open} showVariants={splitOn}
+        initialStep={tour.initialStep} replay={tour.replay} returnFocusRef={tour.replay ? accountMenuRef : mainRef}
+        onCloseReplay={tour.closeReplay} onDismiss={tour.dismiss} onLater={tour.later} />
       {resetLinkOpen && <ResetLinkModal funnel={activeFunnel} onCancel={() => setResetLinkOpen(false)} />}
       {accessOpen && <FunnelAccessModal funnel={activeFunnel} onCancel={() => setAccessOpen(false)} />}
       {newFunnelOpen && <NewFunnelModal funnel={activeFunnel} onCancel={() => setNewFunnelOpen(false)} onCreated={() => { if (session?.access_token) fetchRole(session.access_token); }} />}

@@ -11,7 +11,7 @@ export default defineConfig({
   },
   webServer: {
     command: "npm run dev:design",
-    env: { DESIGN_PREVIEW_PORT: String(port) },
+    env: { DESIGN_PREVIEW_PORT: String(port), DESIGN_PREVIEW_RETURNING_USERS: "true" },
     url: "http://127.0.0.1:" + port,
     reuseExistingServer: false,
   },

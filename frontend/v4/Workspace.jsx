@@ -15,6 +15,7 @@ import {
   MessagesSquare,
   Plus,
   RefreshCw,
+  BookOpen,
   SlidersHorizontal,
   Table2,
   UsersRound,
@@ -91,6 +92,8 @@ export function Workspace({
   onQuick,
   quickOpen,
   onRefresh,
+  onWhatsNew,
+  accountMenuRef,
   children,
   mainRef,
 }) {
@@ -213,6 +216,7 @@ export function Workspace({
                   <button
                     type="button"
                     className="v4-account"
+                    ref={accountMenuRef}
                     aria-label="Account and settings"
                   >
                     <Avatar className="size-8">
@@ -230,6 +234,10 @@ export function Workspace({
                     </small>
                   </DropdownMenuLabel>
                   <DropdownMenuSeparator />
+                  <DropdownMenuItem onSelect={onWhatsNew}>
+                    <BookOpen />
+                    What’s new in v4
+                  </DropdownMenuItem>
                   <DropdownMenuItem onSelect={onRefresh}>
                     <RefreshCw />
                     Refresh data
