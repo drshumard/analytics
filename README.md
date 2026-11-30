@@ -1,4 +1,15 @@
-# Dr Shumard Analytics
+# Shumard Analytics v4
+
+
+## Run v4 locally
+
+- **Design preview.** Run `npm ci` and `npm run dev:design` to explore the workspace with 65 days of sample data. Preview preferences live in memory. Add `?role=viewer` or `?auth=signedout` to review access and sign-in. [Open the sample workspace](http://127.0.0.1:5434/)
+- **Connected app.** With the usual project-root `.env` and the existing Express API on port 5401, run `npm run dev:ui -- --host 127.0.0.1 --port 5184`. Use your regular account to open its permitted funnels. [Open the connected workspace](http://127.0.0.1:5184/)
+- **Verification.** Run `npm run test:reports`, `npx playwright install chromium`, `npm run test:ui`, and `npm run build`. With Chrome installed, `PLAYWRIGHT_CHANNEL=chrome npm run test:ui` uses it directly. The browser suite starts its own sample server.
+
+The Daily brief opens on the current Pacific calendar day. Move one day at a time or jump with the calendar. Phones show event counts before the 14-day trend. Daily records supports search, lenses and multi-day selection. Period analysis compares periods and split-test variants. A light horizontal navbar gives desktop users direct access to all three reporting views. Phones collect destinations in a menu under the header. Authentication, reports and administrative tools share the component library under `frontend/components/ui`.
+
+The layout uses local Geist fonts and tabular numerals, shadcn/ui calendar and table patterns, and Radix keyboard behavior for menus and dialogs. [Geist typography](https://vercel.com/geist/typography) · [Vercel interaction guidelines](https://vercel.com/design/guidelines) · [shadcn/ui](https://ui.shadcn.com/docs/components) · [Radix accessibility](https://www.radix-ui.com/primitives/docs/overview/accessibility)
 
 > **Canonical documentation lives in [`PRODUCT.md`](PRODUCT.md)** — full architecture,
 > data model, features, admin tools, and operational rules (kept current).
@@ -232,9 +243,3 @@ analytics/
 ├── deploy.sh · ecosystem.config.cjs · nginx-analytics.conf · Dockerfile · docker-compose.yml
 └── README.md · APIs.md · DEPLOYMENT.md · facebook.md
 ```
-
-## V3 local design preview
-
-Run `npm run dev:design` from this checkout and open [the design preview](http://127.0.0.1:5429/). It serves the current frontend with 65 days of synthetic activity and local sign-in fixtures. Preview preferences last until the server stops. Add `?role=viewer` to test viewer access or `?auth=signedout` to see the sign-in screen.
-
-For LAN testing, set `DESIGN_PREVIEW_LAN_IP` to the Mac’s current network IPv4 address when starting `npm run dev:design`. Open that IP on port 5429 from another device on the same network.

@@ -1,0 +1,114 @@
+@font-face {
+  font-family: "Geist";
+  src: url("/fonts/Geist-Variable.woff2") format("woff2");
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Geist Mono";
+  src: url("/fonts/GeistMono-Variable.woff2") format("woff2");
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+}
+:root {
+  color-scheme: light;
+  --ds-background-100: #fff;
+  --ds-background-200: #f7f8fa;
+  --ds-gray-100: #f1f2f4;
+  --ds-gray-200: #e9eaed;
+  --ds-gray-300: #e6e6e6;
+  --ds-gray-400: #d4d4d4;
+  --ds-gray-500: #b5b5b5;
+  --ds-gray-600: #626770;
+  --ds-gray-700: #4c515a;
+  --ds-gray-800: #30343b;
+  --ds-gray-900: #17191d;
+  --ds-blue-100: #edf4ff;
+  --ds-blue-200: #e1f0ff;
+  --ds-blue-600: #0068d7;
+  --ds-blue-700: #12549f;
+  --ds-green-100: #edf8f1;
+  --ds-green-600: #096b40;
+  --ds-red-100: #fff2f2;
+  --ds-red-600: #b42318;
+  --ds-amber-100: #fff6e2;
+  --ds-amber-700: #805000;
+  --ds-amber-border: #ead3a3;
+  --ds-border: #dfe2e6;
+  --ds-rule: #eceef1;
+  --ds-border-hover: #b4bac4;
+  --ds-input-border: #8a9099;
+  --ds-focus: #0068d7;
+  --ds-control: linear-gradient(180deg, #fff 0%, #f6f7f9 100%);
+  --ds-primary: linear-gradient(180deg, #373b42 0%, #1a1c21 100%);
+  --ds-shadow-small:
+    inset 0 1px 0 rgba(255, 255, 255, 0.85), 0 1px 2px rgba(22, 29, 41, 0.07);
+  --ds-shadow-card:
+    0 1px 2px rgba(22, 29, 41, 0.05), 0 4px 12px rgba(22, 29, 41, 0.035);
+  --ds-shadow-primary:
+    inset 0 1px 0 rgba(255, 255, 255, 0.17), 0 1px 3px rgba(16, 20, 28, 0.22);
+  --ds-shadow-menu:
+    0 3px 8px rgba(22, 29, 41, 0.06), 0 16px 44px rgba(22, 29, 41, 0.13);
+  --ds-shadow-dialog:
+    0 4px 12px rgba(22, 29, 41, 0.07), 0 24px 80px rgba(22, 29, 41, 0.17);
+  --ds-radius-small: 6px;
+  --ds-radius: 8px;
+  --ds-radius-large: 12px;
+}
+.md-table-wrap {
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-inline: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--ds-gray-400) transparent;
+}
+.md-table {
+  font-variant-numeric: tabular-nums;
+}
+.md-table :is(th, td) {
+  white-space: nowrap;
+  vertical-align: middle;
+}
+.md-table :is(th, td).is-numeric {
+  text-align: right !important;
+  white-space: nowrap;
+}
+.md-table :is(th, td).is-primary {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  min-width: 160px;
+  max-width: 280px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  background: var(--ds-background-100);
+  box-shadow: 1px 0 0 var(--ds-border);
+}
+.md-table thead th.is-primary {
+  z-index: 3;
+  background: var(--ds-background-200);
+}
+.md-table tbody tr:nth-child(even) td.is-primary {
+  background: var(--ds-background-200);
+}
+.md-table tbody tr:hover td.is-primary {
+  background: var(--ds-background-200);
+}
+.md-table-wrap:focus-visible {
+  outline-offset: 2px !important;
+}
+
+.unavailable-metric {
+  color: var(--ds-gray-600);
+}
+.auth-notice {
+  font-size: 14px;
+  margin: 8px 0;
+}
+.auth-error {
+  color: #b42318;
+}
+::selection {
+  background: #dbe3ff;
+}

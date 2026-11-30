@@ -17,27 +17,9 @@ schema, dashboard, webhook key, AI tools and all.
 
 Per funnel it provides:
 
-- **Daily metrics dashboard** — ad spend + funnel event counts per day, custom
-  metrics (formula columns), saved column sets ("lenses"), A/B splits and
-  an admin day editor. A full-width top bar links Performance, People, Reports
-  and Tools, with a single navigation menu on small screens.
-  Performance opens to all available daily records. Analysis initially covers the last 30
-  Pacific calendar days. Choosing a period in either view applies it to both. Selecting
-  individual days overrides the calendar for analysis until cleared.
-  Mobile lists and boards scroll through dates. The calendar can jump to a record among its
-  neighbours or filter to a day or range. Swiping across metrics keeps the same dates in
-  place. The bottom controls switch between metric navigation and day selection.
-  Desktop lists and boards paginate.
-  The Analysis chart shows the active metric's reporting cutoff. Today's values are
-  marked as partial. Percentage changes require two complete, equally long historical
-  periods and a nonzero prior value. The day inspector opens a full record over the chart
-  with the inspected metric first. Closing it returns to the selected chart point.
-  The funnel breakdown shows recorded event volume by stage.
-  Split-enabled funnels also compare variants for the active period or selected days,
-  subject to the test start date. Rate cells display their summed numerator and
-  denominator. Registration rate uses tracked registration-page visitors. Meta ad
-  link clicks are a separate measure. Differences require matching dates, and
-  partial coverage is shown per cell.
+- **Daily brief** opens on the current Pacific day. The light desktop navbar links the brief, records and period analysis. A compact header menu serves phones. The day strip, previous/next controls and calendar share one selected date. Select a headline metric to inspect its 14-day series. Today's partial report, recorded zeros, missing dates and unattributed spend have distinct presentations.
+- **Daily records** provides a searchable list or board, saved lenses, column ordering, per-day actions and selection across records. Selected days feed period analysis.
+- **Period analysis** compares the active reporting window with its preceding window. The day inspector opens the corresponding Daily brief. Variant comparisons retain weighted rates, test-start cutoffs, coverage and partial-day handling. Funnel metadata supplies event labels and available metrics.
 - **AI Insights chat** — a Claude-powered analyst with ~15 tools over the funnel's
   data (metrics, rollups, journeys, segments, live Facebook Ads API, GHL pipelines
   for the main funnel), with per-user durable memory.
@@ -68,7 +50,7 @@ Per funnel it provides:
                                                       ├─ public  schema = analytics funnel (+ shared control tables)
                                                       ├─ native  schema = native funnel
                                                       └─ <key>   schema = each provisioned funnel
- React dashboard (frontend/App.jsx and PerformanceSummary.jsx, Vite build → public/)
+ React workspace (frontend/App.jsx and frontend/v4, Vite build → public/)
 ```
 
 - **One Express server** (`server.js`) serves API + the built frontend from
@@ -378,10 +360,10 @@ counters + refinalize + cache), `set_metric_override`, `link_identity`,
 | Path | What lives there |
 |---|---|
 | `server.js` (~7.6k) | everything server: config registry (~line 30-200), auth (~540-700), webhook ingest (~840-1100), dedup engine (~1560-1750), finalize (~1850-1980), dashboard API (~2100-2300), admin endpoints (reset-link, funnel-users/invite, provisioning, columns ~2500-2900), FB cron wiring (~2850-3000), insights metrics assembly (~3300-3700), AI tools + chat (~4300-5450), AI worker (~5450-6100), static serving + boot (~7300+) |
-| `frontend/App.jsx` (~5.6k) | the whole dashboard: config (`applyFunnelColumns` ~line 280-360), api client (~60-260), auth screens + recovery (~1490-1700), main dashboard component, admin modals (NewFunnel/Columns/FunnelAccess/ResetLink ~2700-3100), day editor, CRM, insights chat UI |
-| `frontend/PerformanceSummary.jsx` | Metric selection, connected day inspector and period comparison. `PeriodChart.jsx` renders the series, `FunnelBreakdown.jsx` shows the event stages and `reporting-period.js` aligns calendar dates. |
-| `frontend/VariantComparison.jsx` | Multi-metric variant matrix, baseline selection and metric chooser. `variant-comparison-data.js` builds attributable values and reporting coverage. |
-| `frontend/DailyRecords.jsx` | Daily list and board, mobile metric navigation and record selection. `RecordDatePicker.jsx` handles the record calendar and `RecordDetails.jsx` supplies the shared detail dialog. |
+| `frontend/App.jsx` | Authentication, API client, funnel configuration, data and workflow controllers |
+| `frontend/v4/` | Daily brief, records, analysis, workspace shell, authentication, reports, conversations, editors and workflow panels |
+| `frontend/components/ui/` | Local shadcn/ui registry components, with Radix primitives underneath |
+| `frontend/reporting-period.js`, `frontend/variant-comparison-data.js` | Calendar alignment, comparisons and reporting coverage |
 | `fb-sync.js` | Graph insights fetch + per-schema write |
 | `tracking/shumard.js` | first-party tracker (main site) |
 | `hyros.js` | legacy import tooling |
