@@ -386,7 +386,7 @@ function HeadlineMetric({
         {metric.label}
       </span>
       <span className="db-kpi-main">
-        <strong data-long={String(metric.value).length >= 10 || undefined}>
+        <strong style={{ "--value-length": String(metric.value).length }}>
           {metric.value}
         </strong>
         {!series.some((value) => value < 0) && <MiniSeries values={series} />}
@@ -747,7 +747,7 @@ export default function Daybook({
       {headlineCards.length ? (
         <div
           className="db-metrics"
-          style={{ "--db-metric-count": Math.min(headlineCards.length, 4) }}
+          data-density={headlineCards.length > 6 ? "dense" : headlineCards.length > 4 ? "compact" : undefined}
           role="group"
           aria-label={
             (single ? "Daily" : "Period") + " metrics, select a metric to chart"

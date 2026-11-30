@@ -263,7 +263,7 @@
   line-height: 1.25;
 }
 .archive-table td.archive-metric-cell {
-  text-align: right;
+  text-align: center;
   white-space: nowrap;
 }
 .archive-column-name svg {

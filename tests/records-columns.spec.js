@@ -100,6 +100,10 @@ for (const width of [320, 1440]) {
         .map((header) => header.textContent.trim()),
     );
     expect(misaligned).toEqual([]);
+    const metricAlignment = await row.locator("td.archive-metric-cell").evaluateAll(
+      (metrics) => [...new Set(metrics.map(cell => getComputedStyle(cell).textAlign))],
+    );
+    expect(metricAlignment).toEqual(["center"]);
 
     const cpa = headers.last();
     const purchases = headers.nth(-2);

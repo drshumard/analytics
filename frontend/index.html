@@ -7,11 +7,21 @@
   <meta name="theme-color" content="#ffffff" />
   <meta name="description" content="Funnel performance, customer journeys, and campaign analytics for Dr Shumard." />
   <title>Overview · Shumard Analytics</title>
+  <link rel="stylesheet" href="./v4/loading.css" />
   <link rel="preload" href="/fonts/Geist-Variable.woff2" as="font" type="font/woff2" crossorigin />
-  <link rel="icon" type="image/svg+xml" href="/shumard.svg" />
+  <link rel="icon" type="image/svg+xml" href="./assets/viva-medical-symbol-primary.svg" />
 </head>
 <body>
   <div id="root"></div>
+  <!-- Keep the first-paint mark in place until React renders the workspace or sign-in. -->
+  <div id="workspace-launch" class="brand-wait" role="status">
+    <svg class="launch-mark" viewBox="1038 30 432 297" aria-hidden="true" focusable="false">
+      <use class="launch-fold-blue" href="./assets/viva-medical-symbol-primary.svg#ribbon-1" />
+      <use class="launch-fold-navy" href="./assets/viva-medical-symbol-primary.svg#ribbon-2" />
+    </svg>
+    <span>Loading workspace…</span>
+    <span class="brand-wait-track" aria-hidden="true"></span>
+  </div>
   <script type="module" src="/main.jsx"></script>
 </body>
 </html>

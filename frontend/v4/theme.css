@@ -110,8 +110,9 @@ button:not(:disabled),
   place-items: center;
 }
 .v4-logomark img {
-  width: 1.75rem;
-  height: 1.75rem;
+  display: block;
+  width: 36px;
+  height: auto;
 }
 .v4-workspace-picker {
   display: flex;
@@ -318,10 +319,6 @@ button:not(:disabled),
   .v4-home .v4-brand > span:last-child {
     display: none;
   }
-  .v4-brand img {
-    width: 25px;
-    height: 25px;
-  }
   .v4-switcher {
     max-width: 37vw;
   }
@@ -360,15 +357,8 @@ button:not(:disabled),
   padding: 27px 0;
   color: #202633;
 }
-.v4-access .v4-logomark {
-  background: #202633;
-  border-radius: 8px;
-  width: 37px;
-  height: 37px;
-}
 .v4-access .v4-logomark img {
-  width: 25px;
-  height: 25px;
+  width: 44px;
 }
 .v4-access .v4-brand small {
   color: #646c7d;
@@ -468,15 +458,7 @@ button:not(:disabled),
 [data-slot="tabs-trigger"][data-state="inactive"] {
   color: #4e5769;
 }
-.v4-loading {
-  display: grid;
-  align-content: center;
-  justify-items: center;
-  gap: 14px;
-  min-height: 75dvh;
-  font-size: 14px;
-  color: #596372;
-}
+
 
 @media (min-width: 1024px) {
   :root {

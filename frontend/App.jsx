@@ -8,6 +8,7 @@ import { NewQuery, EntryEditor, FormulaEditor, MetricSettings } from "./v4/Admin
 import { lazy, Suspense } from "react";
 const Conversation = lazy(() => import("./v4/Conversation"));
 import Daybook from "./v4/Daybook";
+import brandSymbol from "./assets/viva-medical-symbol-primary.svg";
 import OverviewCardsEditor from "./v4/OverviewCardsEditor";
 import { overviewCatalog, overviewSelection, overviewSummaries } from "./overview-cards.js";
 import { createFormulaEvaluator, formulaReferences } from "./metric-formulas.js";
@@ -494,11 +495,12 @@ const evalAllCustoms = (customs, row) => {
 };
 
 const I = ({ d, size = 16, stroke = "currentColor", sw = 1.8 }) => (<svg aria-hidden="true" focusable="false" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke={stroke} strokeWidth={sw} strokeLinecap="round" strokeLinejoin="round"><path d={d} /></svg>);
-const FullScreenLoading = ({ label }) => (
-  <main className="v4-loading" role="status">
-    <img width="32" height="32" src="/shumard.svg" alt="" />
-    <span>{label}</span>
-  </main>
+const ConversationLoading = () => (
+  <div className="brand-wait conversation-loading" role="status">
+    <img width="38" height="28" src={brandSymbol} alt="" />
+    <span>Loading conversation…</span>
+    <span className="brand-wait-track" aria-hidden="true" />
+  </div>
 );
 const mono = "'Geist Mono',ui-monospace,SFMono-Regular,Menlo,monospace";
 const unavailableMetric = (
@@ -1408,7 +1410,7 @@ export default function App() {
     }
     document.title = (pageName(view) || "Performance") + " · Shumard Analytics";
   }, [view, selectedDay, briefMode, splitOn, overviewScope, session, authLoading, recoveryMode]);
-  if (authLoading || (session && loading && !recoveryMode)) return <FullScreenLoading label="Loading workspace…" />;
+  if (authLoading || (session && loading && !recoveryMode)) return null; // The startup mark in index.html remains visible while #root is empty.
   if (!session || recoveryMode) return <>
     <Access recovery={!!session && recoveryMode} invite={LANDED_FROM_INVITE}
       email={session ? session.user.email : authEmail} setEmail={setAuthEmail}
@@ -3041,7 +3043,7 @@ function InsightsChat({ flash, activeFunnel, userId, mode = "insights", compact 
 
   const sourceLabel = activeFunnel ? (FUNNEL_META[activeFunnel]?.label || activeFunnel.charAt(0).toUpperCase() + activeFunnel.slice(1)) : "Select Source";
 
-  const conversation = <Suspense fallback={<FullScreenLoading label="Loading conversation…" />}><Conversation brandLabel={brandLabel} isWorker={isWorker} compact={compact} sourceLabel={sourceLabel} quickPrompts={quickPrompts}
+  const conversation = <Suspense fallback={<ConversationLoading />}><Conversation brandLabel={brandLabel} isWorker={isWorker} compact={compact} sourceLabel={sourceLabel} quickPrompts={quickPrompts}
     history={history} historyLoading={historyLoading} historyError={historyError} retryHistory={loadHistory} activeId={activeId} openChat={id => { activeIdRef.current = id; setActiveId(id); }}
     deleteChat={deleteChat} newChat={newChat} shareChat={shareChat} chatMsgs={chatMsgs} chatLoading={chatLoading}
     chatInput={chatInput} setChatInput={setChatInput} sendMessage={sendMessage} inputRef={inputRef} chatEndRef={chatEndRef}

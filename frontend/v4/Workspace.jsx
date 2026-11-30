@@ -1,4 +1,5 @@
 import { Fragment } from "react";
+import brandSymbol from "../assets/viva-medical-symbol-primary.svg";
 import {
   Activity,
   CalendarDays,
@@ -70,7 +71,7 @@ export function Brand() {
   return (
     <span className="v4-brand">
       <span className="v4-logomark">
-        <img src="/shumard.svg" alt="" width="28" height="28" />
+        <img src={brandSymbol} alt="" width="36" height="26" />
       </span>
       <span>
         Shumard<small>Analytics</small>

@@ -361,7 +361,7 @@
 }
 .pa-analysis th,
 .pa-analysis td {
-  text-align: right;
+  text-align: center;
   padding: 0.625rem 0.75rem;
   border-bottom: 1px solid #e6e8ed;
 }
@@ -372,10 +372,6 @@
 .pa-analysis td:first-child {
   text-align: left;
   padding-left: 1.25rem;
-}
-.pa-analysis th:last-child,
-.pa-analysis td:last-child {
-  padding-right: 1.25rem;
 }
 .pa-analysis thead {
   background: #f8f9fa;
@@ -427,7 +423,7 @@
   align-items: center;
   gap: 0.625rem;
   padding: 0.625rem 1.25rem;
-  text-align: right;
+  text-align: center;
 }
 .pa-stage-heading {
   background: #f8f9fa;
@@ -539,8 +535,9 @@
   font-weight: 400;
 }
 .pa-difference {
-  display: inline-block;
-  margin-left: 0.375rem;
+  display: block;
+  width: fit-content;
+  margin: 3px auto 0;
   color: #4f586b;
   background: #eef1f7;
   padding: 1px 0.25rem;
@@ -694,11 +691,6 @@
   }
   .pa-matrix tbody th strong {
     font-size: 13px;
-  }
-  .pa-difference {
-    display: block;
-    width: fit-content;
-    margin: 3px 0 0 auto;
   }
   .pa-picker input[type="search"] {
     font-size: 16px;

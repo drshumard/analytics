@@ -34,6 +34,183 @@ function registrationCard(page, rows) {
   });
 }
 
+const overviewMetrics = [
+  "fb_spend",
+  "registrations",
+  "reg_page_visits",
+  "attended",
+  "total_purchases",
+  "replays",
+  "fb_link_clicks",
+  "cm:attendance-rate",
+  "derived:cpa",
+];
+
+async function useOverviewCards(page, getKeys) {
+  await page.route("**/api/me", async (route) => {
+    const response = await route.fetch();
+    const account = await response.json();
+    await route.fulfill({
+      response,
+      json: {
+        ...account,
+        preferences: { ...account.preferences, overview_cards: getKeys() },
+      },
+    });
+  });
+}
+
+test("Overview fits eight saved cards on a laptop and two on a phone before wrapping", async ({
+  page,
+  request,
+}) => {
+  await useOverviewCards(page, () => overviewMetrics);
+  const rows = await metricRows(request);
+  const cards = page.getByRole("button", { name: /^Show .* trend,/ });
+  await page.goto("/");
+  for (const [period, days] of [
+    ["Day", 1],
+    ["7 days", 7],
+  ]) {
+    await page.getByRole("button", { name: period, exact: true }).click();
+    await expect(registrationCard(page, rows.slice(0, days))).toBeVisible();
+    await expect(cards).toHaveCount(overviewMetrics.length);
+    for (const [width, columns] of [
+      [1280, 8],
+      [1440, 8],
+      [320, 2],
+    ]) {
+      await page.setViewportSize({ width, height: 900 });
+      const { counts, valuesFit } = await cards.evaluateAll((buttons) => {
+        const rows = new Map();
+        let valuesFit = true;
+        for (const button of buttons) {
+          const card = button.getBoundingClientRect();
+          const top = Math.round(card.top);
+          rows.set(top, (rows.get(top) ?? 0) + 1);
+          const amount = button.querySelector("strong");
+          const text = document.createRange();
+          text.selectNodeContents(amount);
+          const bounds = text.getBoundingClientRect();
+          valuesFit &&=
+            /\d/.test(amount.textContent) &&
+            bounds.left >= card.left - 1 &&
+            bounds.right <= card.right + 1;
+        }
+        return { counts: [...rows.values()], valuesFit };
+      });
+      expect(counts).toEqual(columns === 8 ? [8, 1] : [2, 2, 2, 2, 1]);
+      expect(valuesFit).toBe(true);
+    }
+  }
+});
+
+test("Overview card density scales with the selection and keeps values aligned", async ({
+  page,
+}) => {
+  let count = 4;
+  await useOverviewCards(page, () => overviewMetrics.slice(0, count));
+  await page.route("**/api/metrics?**", async (route) => {
+    const response = await route.fetch();
+    const report = await response.json();
+    report.data[0].fb_spend = 1234567.89;
+    await route.fulfill({ response, json: report });
+  });
+  const cards = page.getByRole("button", { name: /^Show .* trend,/ });
+  const density = [];
+  for (count of [4, 6, 8]) {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto("/");
+    await expect(cards).toHaveCount(count);
+    await expect(cards.first()).toHaveAccessibleName(
+      "Show Ad spend trend, $1,234,567.89",
+    );
+    const dimensions = await cards.nth(1).evaluate((card) => ({
+      valueSize: parseFloat(
+        getComputedStyle(card.querySelector("strong")).fontSize,
+      ),
+      iconSize: card.querySelector(".db-kpi-label svg").getBoundingClientRect()
+        .width,
+      padding: parseFloat(getComputedStyle(card).paddingInlineStart),
+      width: card.getBoundingClientRect().width,
+    }));
+    density.push(dimensions);
+    for (const width of [1440, 320]) {
+      await page.setViewportSize({ width, height: 900 });
+      const rows = await cards.evaluateAll((elements) => {
+        const byRow = new Map();
+        for (const card of elements) {
+          const bounds = card.getBoundingClientRect();
+          const amount = card.querySelector("strong");
+          const text = document.createRange();
+          text.selectNodeContents(amount);
+          const value = text.getBoundingClientRect();
+          // Measure the font's baseline outside the grid so the probe does not
+          // affect WebKit's subgrid height while reading the live value position.
+          const reference = document.createElement("span");
+          reference.style.cssText =
+            "position:fixed;top:0;left:0;visibility:hidden;white-space:nowrap";
+          const style = getComputedStyle(amount);
+          reference.style.fontFamily = style.fontFamily;
+          reference.style.fontSize = style.fontSize;
+          reference.style.fontWeight = style.fontWeight;
+          reference.style.lineHeight = style.lineHeight;
+          const marker = document.createElement("span");
+          marker.style.cssText =
+            "display:inline-block;width:0;height:0;vertical-align:baseline";
+          reference.append("0", marker);
+          document.body.append(reference);
+          const baseline =
+            amount.getBoundingClientRect().top +
+            marker.getBoundingClientRect().top;
+          reference.remove();
+          const y = Math.round(bounds.top);
+          if (!byRow.has(y)) byRow.set(y, []);
+          byRow.get(y).push({
+            baseline,
+            size: style.fontSize,
+            top: amount.getBoundingClientRect().top,
+            fits:
+              /\d/.test(amount.textContent) &&
+              value.left >= bounds.left - 1 &&
+              value.right <= bounds.right + 1,
+          });
+        }
+        return Array.from(byRow.values());
+      });
+      for (const row of rows) {
+        const baselines = row.map((card) => card.baseline);
+        const layout = count + " cards at " + width + "px";
+        expect(
+          Math.max(...baselines) - Math.min(...baselines),
+          layout,
+        ).toBeLessThanOrEqual(2);
+        for (const size of new Set(row.map((card) => card.size))) {
+          const tops = row
+            .filter((card) => card.size === size)
+            .map((card) => card.top);
+          expect(
+            Math.max(...tops) - Math.min(...tops),
+            layout,
+          ).toBeLessThanOrEqual(1);
+        }
+        expect(
+          row.every((card) => card.fits),
+          layout,
+        ).toBe(true);
+      }
+    }
+  }
+  for (const key of ["valueSize", "iconSize", "padding", "width"]) {
+    expect(density[1][key], key + " at six cards").toBeLessThan(
+      density[0][key],
+    );
+    expect(density[2][key], key + " at eight cards").toBeLessThan(
+      density[1][key],
+    );
+  }
+});
+
 for (const width of [320, 1440]) {
   test(
     "Overview period shortcuts expose the correct totals at " + width + "px",
