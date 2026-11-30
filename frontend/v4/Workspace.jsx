@@ -236,7 +236,7 @@ export function Workspace({
                   <DropdownMenuSeparator />
                   <DropdownMenuItem onSelect={onWhatsNew}>
                     <BookOpen />
-                    What’s new in v4
+                    Analytics tour
                   </DropdownMenuItem>
                   <DropdownMenuItem onSelect={onRefresh}>
                     <RefreshCw />

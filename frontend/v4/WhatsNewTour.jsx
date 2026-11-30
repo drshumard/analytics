@@ -139,7 +139,7 @@ export default function WhatsNewTour({ open, onLater, onDismiss, onCloseReplay, 
       <header className="wn-head">
         <img src={brand} alt="" />
         <DialogTitle ref={title} tabIndex={-1} className="wn-title">
-          {paused ? "Show this tour later?" : "What’s new in v4"}
+          {paused ? "Show this tour later?" : "Analytics"}
         </DialogTitle>
         {!paused && <Button className="wn-close" type="button" variant="ghost" size="icon-sm"
           aria-label="Close tour" disabled={!!saving} onClick={requestClose}><X /></Button>}

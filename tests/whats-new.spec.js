@@ -3,7 +3,7 @@ import AxeBuilder from "@axe-core/playwright";
 import { expect, test } from "@playwright/test";
 
 const profilePath = "/api/design-preview/profile";
-const tourTitle = "What’s new in v4";
+const tourTitle = "Analytics";
 const steps = ["Your day at a glance", "Compare variants", "Explore metric trends", "Ask a follow-up in Chat"];
 const tour = page => page.getByRole("dialog", { name: tourTitle, exact: true });
 const pause = page => page.getByRole("dialog", { name: "Show this tour later?", exact: true });
@@ -142,7 +142,7 @@ test("closing offers permanent dismissal and the account menu can replay the gui
   await page.reload();
   await expectWorkspace(page);
   await page.getByRole("button", { name: "Account and settings" }).click();
-  await page.getByRole("menuitem", { name: tourTitle }).click();
+  await page.getByRole("menuitem", { name: "Analytics tour", exact: true }).click();
   await expectStep(page, 0);
   await page.keyboard.press("Escape");
   await expectWorkspace(page);
