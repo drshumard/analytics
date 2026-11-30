@@ -21,6 +21,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 // ─── Config ──────────────────────────────────────────────────────────────────
 const PORT = process.env.PORT || 3000;
+const scheduledJobsEnabled = process.env.DISABLE_SCHEDULED_JOBS !== 'true';
 const API_KEY = process.env.API_KEY;
 const SUPABASE_URL = process.env.SUPABASE_URL;
 const SUPABASE_SERVICE_KEY = process.env.SUPABASE_SERVICE_KEY;
@@ -2114,6 +2115,47 @@ async function finalizeDailyMetricsForDate(funnel, isoDate) {
     return { date: isoDate, written };
 }
 
+// Shared display settings for comparisons. These do not change attribution or the test cutoff.
+const comparisonDefaultKey = 'comparison_default_variants';
+const initialComparisonDefault = { variants: ['A', 'B'], baseline: 'A' };
+
+function validComparisonDefault(value) {
+    const ids = value?.variants;
+    return Array.isArray(ids) && ids.length > 0 && ids.length <= VARIANT_BUCKETS.length &&
+        ids.every(id => VARIANT_BUCKETS.includes(id)) && new Set(ids).size === ids.length &&
+        ids.includes(value.baseline);
+}
+
+app.get('/api/ab-test/comparison-defaults', dashboardLimiter, requireAuth, async (req, res) => {
+    try {
+        const { data, error } = await clientFor(req.funnel).from('app_settings')
+            .select('value').eq('key', comparisonDefaultKey).maybeSingle();
+        if (error) throw error;
+        res.set('Cache-Control', 'private, no-store');
+        res.json(validComparisonDefault(data?.value) ? data.value : initialComparisonDefault);
+    } catch (err) {
+        console.error('GET /api/ab-test/comparison-defaults failed:', err.message);
+        res.status(500).json({ error: 'Could not load the default variants.' });
+    }
+});
+
+app.put('/api/ab-test/comparison-defaults', dashboardLimiter, requireAuth, requireAdmin, async (req, res) => {
+    if (!validComparisonDefault(req.body)) {
+        return res.status(400).json({ error: 'Choose at least one distinct variant and a baseline from that selection.' });
+    }
+    try {
+        const { variants, baseline } = req.body;
+        const value = { variants, baseline };
+        const { error } = await clientFor(req.funnel).from('app_settings')
+            .upsert({ key: comparisonDefaultKey, value, updated_at: new Date().toISOString() }, { onConflict: 'key' });
+        if (error) throw error;
+        res.json(value);
+    } catch (err) {
+        console.error('PUT /api/ab-test/comparison-defaults failed:', err.message);
+        res.status(500).json({ error: 'Could not save the default variants.' });
+    }
+});
+
 // GET /api/ab-test/start — the funnel's A/B test start cutoff (null = count all)
 app.get('/api/ab-test/start', dashboardLimiter, async (req, res) => {
     try {
@@ -3475,7 +3517,7 @@ app.get('/api/health', async (req, res) => {
 
 // Cron: at minute 0 and 30 of every hour, in LA timezone
 // This pulls today's cumulative spend from Facebook and writes it to Supabase
-if (process.env.FB_ACCESS_TOKEN) {
+if (scheduledJobsEnabled && process.env.FB_ACCESS_TOKEN) {
     cron.schedule('0,30 * * * *', async () => {
         const targets = allowedFunnels().filter(f => fbAccountFor(f));
         console.log(`🔄 FB sync cron triggered (${targets.join(', ') || 'no funnels with FB accounts'})`);
@@ -3521,7 +3563,7 @@ if (process.env.FB_ACCESS_TOKEN) {
     }, { timezone: 'America/Los_Angeles' });
 
     console.log('📡 Facebook ad spend sync enabled (every 30 min + daily 4 AM previous-day, per funnel with a linked FB account)');
-} else {
+} else if (scheduledJobsEnabled) {
     console.log('⚠️  Facebook sync disabled — set FB_ACCESS_TOKEN to enable');
 }
 
@@ -3537,18 +3579,20 @@ const _computeYesterdayLA = () => {
 // Cron: daily at 4:05 AM PST — finalize yesterday's deduped event counts
 // into the canonical daily_metrics columns for EVERY funnel. Runs regardless
 // of FB config (the dedup engine doesn't depend on FB).
-cron.schedule('5 4 * * *', async () => {
-    const yesterdayISO = _computeYesterdayLA();
-    for (const funnel of allowedFunnels()) {
-        try {
-            console.log(`🧊 [${funnel}] Daily 4:05 AM cron: finalizing daily_metrics for ${yesterdayISO}`);
-            const result = await finalizeDailyMetricsForDate(funnel, yesterdayISO);
-            console.log(`✅ [${funnel}] Finalized ${yesterdayISO}: ${JSON.stringify(result.written)}`);
-        } catch (err) {
-            console.error(`❌ [${funnel}] Daily 4:05 AM finalize cron failed:`, err.message);
+if (scheduledJobsEnabled) {
+    cron.schedule('5 4 * * *', async () => {
+        const yesterdayISO = _computeYesterdayLA();
+        for (const funnel of allowedFunnels()) {
+            try {
+                console.log(`🧊 [${funnel}] Daily 4:05 AM cron: finalizing daily_metrics for ${yesterdayISO}`);
+                const result = await finalizeDailyMetricsForDate(funnel, yesterdayISO);
+                console.log(`✅ [${funnel}] Finalized ${yesterdayISO}: ${JSON.stringify(result.written)}`);
+            } catch (err) {
+                console.error(`❌ [${funnel}] Daily 4:05 AM finalize cron failed:`, err.message);
+            }
         }
-    }
-}, { timezone: 'America/Los_Angeles' });
+    }, { timezone: 'America/Los_Angeles' });
+}
 
 // Manual trigger — force a FB sync right now (analytics-only since FB is
 // not used by the native funnel; Taboola integration is future work)
@@ -3764,7 +3808,7 @@ console.log(AVATAR_ENABLED
 // Insights. Reuses the spend-sync System User token; analytics funnel only
 // (native runs Taboola).
 const FB_ADS_ENABLED = !!process.env.FB_ACCESS_TOKEN;
-if (GHL_ENABLED) {
+if (scheduledJobsEnabled && GHL_ENABLED) {
     // Prewarm the pipeline snapshots shortly after boot; thereafter the
     // stale-while-revalidate cache keeps chat tool calls near-instant.
     setTimeout(() => {
@@ -5725,7 +5769,8 @@ app.post('/api/insights/chat', dashboardLimiter, requireAuth, async (req, res) =
 5. Replays — people who watched the replay
 6. Viewed CTA — people who saw the call to action
 7. Clicked CTA — people who clicked the call to action` : eventTypes(funnel).map((e, i) => `${i + 3}. ${e.display_label} (${e.column_name}) — "${e.column_name}" events sent by this funnel's webhooks`).join('\n');
-        const keyMetricsList = standardFunnel ? `- Landing Page Conversion Rate = registrations / fb_link_clicks × 100
+        const keyMetricsList = standardFunnel ? `- Registrations per ad link click (landing_cvr) = registrations / fb_link_clicks × 100
+- Dashboard registration rate = registrations / tracked registration-page visitors (reg_page_visits) × 100, using days with both counts.
 - Cost per Registration         = fb_spend / registrations
 - Attendance Rate               = attended / registrations × 100
 - CTA View Rate                 = viewedcta / (attended + replays) × 100
@@ -5771,7 +5816,7 @@ TODAY'S DATE: ${today} (Los Angeles timezone)
 
 THE FUNNEL STAGES (in order):
 1. FB Spend — daily Facebook ad budget
-2. Total Registration Page Visited (fb_link_clicks) — people who clicked the ad link to the registration page
+2. Ad link clicks (fb_link_clicks) — link clicks reported by Meta. Tracked registration-page visitors (reg_page_visits) count people who loaded a configured registration page, once per Pacific day.
 ${stagesList}
 ${eventCols(funnel).length + 3}. Purchases — broken down by source:
 ${purchaseSources(funnel).map(s => s.column_name === 'purchases_postwebinar'
@@ -7772,6 +7817,14 @@ app.delete('/api/crm/link', dashboardLimiter, requireAuth, async (req, res) => {
 // Email performance — email clicks (tracking_page_visits where traffic_source=email)
 // grouped by source (el), tied to purchasers by email. Counts only (no revenue data).
 // Shared by the Email Report endpoint and the get_email_report AI tool.
+// The RPC returns SQL failures as JSON objects as well as ordinary PostgREST errors.
+function emailReportRows(result) {
+    if (result.error || !Array.isArray(result.data)) {
+        throw new Error(result.error?.message || result.data?.error || 'Email report data is unavailable');
+    }
+    return result.data;
+}
+
 async function getEmailReportData(funnel, windowDays) {
     const sb = clientFor(funnel);
     // Attribution = click → sale ordering: a "buyer" is anyone who PURCHASED AFTER
@@ -7810,9 +7863,9 @@ async function getEmailReportData(funnel, windowDays) {
         sb.rpc('ai_run_sql', { query: totalsSql }),
     ]);
     const pct = (a, b) => (b > 0 ? Math.round((a / b) * 1000) / 10 : 0);
-    const rows = Array.isArray(r1.data) ? r1.data : [];
+    const rows = emailReportRows(r1);
     const sources = rows.map(r => ({ ...r, conversion: pct(r.buyers, r.people) }));
-    const t = (Array.isArray(r2.data) && r2.data[0]) ? r2.data[0] : { clicks: 0, people: 0, buyers: 0 };
+    const t = emailReportRows(r2)[0] || { clicks: 0, people: 0, buyers: 0 };
     const totals = { clicks: t.clicks || 0, people: t.people || 0, buyers: t.buyers || 0, conversion: pct(t.buyers || 0, t.people || 0), window_days: win || null };
     return { sources, totals };
 }
@@ -7885,10 +7938,10 @@ async function getEmailReportClicks(funnel, source, windowDays) {
         sb.rpc('ai_run_sql', { query: sql }),
         sb.rpc('ai_run_sql', { query: funnelSql }),
     ]);
-    const clicks = Array.isArray(clicksRes.data) ? clicksRes.data : [];
+    const clicks = emailReportRows(clicksRes);
     const people = new Set(clicks.map(c => (c.email || c.contact_id))).size;
     const buyers = new Set(clicks.filter(c => c.purchased_at).map(c => c.email)).size;
-    const funnelStats = (Array.isArray(funnelRes.data) && funnelRes.data[0]) ? funnelRes.data[0] : null;
+    const funnelStats = emailReportRows(funnelRes)[0] || null;
     return { source: source || '(no source)', window_days: win || null, total_clicks: clicks.length, people, buyers, funnel: funnelStats, clicks };
 }
 
@@ -7935,8 +7988,8 @@ app.use((err, req, res, next) => {
 // START
 // =============================================================================
 
-const server = app.listen(PORT, () => {
-    const fbStatus = process.env.FB_ACCESS_TOKEN ? '✅ Active (every 30 min, per-funnel accounts)' : '⚠️  Not configured';
+const server = app.listen(PORT, process.env.HOST || undefined, () => {
+    const fbStatus = !scheduledJobsEnabled ? 'Scheduled jobs disabled' : process.env.FB_ACCESS_TOKEN ? '✅ Active (every 30 min, per-funnel accounts)' : '⚠️  Not configured';
     console.log(`
 ╔══════════════════════════════════════════════════╗
 ║   Dr Shumard Analytics — Production Server       ║
@@ -7958,7 +8011,7 @@ const server = app.listen(PORT, () => {
     // (re)start isn't a cold ~20s recompute that shows the current day as 0. Hits the
     // same open /api/metrics endpoint the dashboard uses (plain + expanded, per funnel),
     // populating both the dedup cache and the assembled-response cache. Best-effort.
-    warmCaches();
+    if (scheduledJobsEnabled) warmCaches();
 });
 
 async function warmCaches() {

@@ -17,12 +17,9 @@ schema, dashboard, webhook key, AI tools and all.
 
 Per funnel it provides:
 
-- **Daily metrics dashboard** — ad spend + funnel event counts per day, custom
-  metrics (formula columns), saved column sets ("lenses"), summary cards with
-  sparklines, A/B split-test view, board/list views, manual day editor (admin).
-  Loads the newest 400 days; table scrolls in its own box with a sticky header +
-  Day/Date columns. Date picker (scopes the cards only): today, yesterday, 7/30
-  days, month/quarter/year to date, month ranges, custom range.
+- **Daily brief** opens on the current Pacific day. The light desktop navbar links the brief, records and period analysis. A compact header menu serves phones. The day strip, previous/next controls and calendar share one selected date. Select a headline metric to inspect its 14-day series. Today's partial report, recorded zeros, missing dates and unattributed spend have distinct presentations.
+- **Daily records** provides a searchable list or board, saved lenses, column ordering, per-day actions and selection across records. Selected days feed period analysis.
+- **Period analysis** compares the active reporting window with its preceding window. The day inspector opens the corresponding Daily brief. Variant comparisons retain weighted rates, test-start cutoffs, coverage and partial-day handling. Funnel metadata supplies event labels and available metrics.
 - **AI Insights chat** — a Claude-powered analyst with ~15 tools over the funnel's
   data (metrics, rollups, journeys, segments, live Facebook Ads API, GHL pipelines
   for the main funnel), with per-user durable memory.
@@ -53,7 +50,7 @@ Per funnel it provides:
                                                       ├─ public  schema = analytics funnel (+ shared control tables)
                                                       ├─ native  schema = native funnel
                                                       └─ <key>   schema = each provisioned funnel
- React dashboard (frontend/App.jsx, single file ~5.7k lines, Vite build → public/)
+ React workspace (frontend/App.jsx and frontend/v4, Vite build → public/)
 ```
 
 - **One Express server** (`server.js`) serves API + the built frontend from
@@ -167,12 +164,6 @@ funnel: A = `/webinar`, B = `/webinar-page` (GHL split test 2026-06-03 → 2026-
 C = `/registration` (own campaign since 2026-11-23 ~17:35 UTC; the first 19 events
 were re-stamped B→C from pageviews, marker `metadata.variant_fixed_from`). The C
 toggle appears once a funnel has C data.
-
-**Overview look (2026-11-24 restyle):** Geist type, raised summary cards (8 per row
-≥1536px, 4 below, compact 2-up without sparklines on phones), full-width layout with
-10px gutters (8px ≤768px), and a flush edge-to-edge metrics table that scrolls inside a
-viewport-high box (`max-height: calc(100dvh - 140px)`) so column names stay pinned
-with plain CSS sticky, centered headers and values.
 
 **Per-variant ad spend:** when each variant runs under its own campaigns,
 `app_settings` key `campaign_variants` = `{ "since": "YYYY-MM-DD", "map":
@@ -378,7 +369,10 @@ counters + refinalize + cache), `set_metric_override`, `link_identity`,
 | Path | What lives there |
 |---|---|
 | `server.js` (~7.6k) | everything server: config registry (~line 30-200), auth (~540-700), webhook ingest (~840-1100), dedup engine (~1560-1750), finalize (~1850-1980), dashboard API (~2100-2300), admin endpoints (reset-link, funnel-users/invite, provisioning, columns ~2500-2900), FB cron wiring (~2850-3000), insights metrics assembly (~3300-3700), AI tools + chat (~4300-5450), AI worker (~5450-6100), static serving + boot (~7300+) |
-| `frontend/App.jsx` (~5.6k) | the whole dashboard: config (`applyFunnelColumns` ~line 280-360), api client (~60-260), auth screens + recovery (~1490-1700), main dashboard component, admin modals (NewFunnel/Columns/FunnelAccess/ResetLink ~2700-3100), day editor, CRM, insights chat UI |
+| `frontend/App.jsx` | Authentication, API client, funnel configuration, data and workflow controllers |
+| `frontend/v4/` | Daily brief, records, analysis, workspace shell, authentication, reports, conversations, editors and workflow panels |
+| `frontend/components/ui/` | Local shadcn/ui registry components, with Radix primitives underneath |
+| `frontend/reporting-period.js`, `frontend/variant-comparison-data.js` | Calendar alignment, comparisons and reporting coverage |
 | `fb-sync.js` | Graph insights fetch + per-schema write |
 | `tracking/shumard.js` | first-party tracker (main site) |
 | `hyros.js` | legacy import tooling |

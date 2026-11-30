@@ -1,4 +1,19 @@
-# Dr Shumard Analytics
+# Shumard Analytics v4
+
+
+## Run v4 locally
+
+- **Design preview.** Run `npm ci` and `npm run dev:design` to explore the workspace with 65 days of sample data. Preview preferences live in memory. Add `?role=viewer` or `?auth=signedout` to review access and sign-in. [Open the sample workspace](http://127.0.0.1:5434/)
+- **Connected app.** With the usual project-root `.env` and the v4 Express API on port 5401, run `npm run dev:ui -- --host 127.0.0.1 --port 5184`. Use your regular account to open its permitted funnels. [Open the connected workspace](http://127.0.0.1:5184/)
+- **Verification.** Run `npm run test:reports`, `npx playwright install chromium`, `npm run test:ui`, and `npm run build`. With Chrome installed, `PLAYWRIGHT_CHANNEL=chrome npm run test:ui` uses it directly. The browser suite starts its own sample server.
+
+When a previous API version already runs on port 5401, you can run v4 alongside it with `HOST=127.0.0.1 PORT=5414 DISABLE_SCHEDULED_JOBS=true npm start`. Set `V4_COMPARISON_API_TARGET=http://127.0.0.1:5414` when starting the Vite dev or preview server. It sends comparison-default requests to v4 and keeps other API requests on port 5401.
+
+The first signed-in visit introduces v4 with a short tour. **Skip tour** and **Got it** dismiss it across the user's funnels and devices. **Show later** saves the current step for a visit after 24 hours. Users can reopen the guide from **Account and settings → Analytics tour**. The preference lives in Supabase Auth user metadata.
+
+Overview opens on the current Pacific day. The period picker offers rolling, calendar-to-date, and custom ranges. The same selection drives the cards, event counts, trend chart, and variant comparison. Edit cards saves each person’s metric choices and order for the current funnel. Comparison metrics are personal and carry across Overview and Period analysis. Admins can save the selected variants and baseline as a workspace default for everyone in that funnel. Daily records supports search, lenses, and multi-day selection, with Total Purchases and CPA pinned at the right. Chat has a searchable history sidebar on desktop. On phones, History opens it from the left. The floating Quick insights button lets you start a conversation anywhere in the reports and carry it into Chat.
+
+The layout uses local Geist fonts and tabular numerals, shadcn/ui calendar and table patterns, and Radix keyboard behavior for menus and dialogs. [Geist typography](https://vercel.com/geist/typography) · [Vercel interaction guidelines](https://vercel.com/design/guidelines) · [shadcn/ui](https://ui.shadcn.com/docs/components) · [Radix accessibility](https://www.radix-ui.com/primitives/docs/overview/accessibility)
 
 > **Canonical documentation lives in [`PRODUCT.md`](PRODUCT.md)** — full architecture,
 > data model, features, admin tools, and operational rules (kept current).

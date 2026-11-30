@@ -1,0 +1,430 @@
+import { useMemo } from "react";
+import {
+  ChevronLeft,
+  ChevronRight,
+  Mail,
+  Radio,
+  RefreshCw,
+  Search,
+  Settings2,
+  UserRound,
+} from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Badge } from "@/components/ui/badge";
+import { Input } from "@/components/ui/input";
+import {
+  Table,
+  TableBody,
+  TableHead,
+  TableHeader,
+  TableRow,
+  TableCell,
+} from "@/components/ui/table";
+import {
+  Accordion,
+  AccordionContent,
+  AccordionItem,
+  AccordionTrigger,
+} from "@/components/ui/accordion";
+import { Choice } from "./Filters";
+import "./reports.css";
+
+const count = (n) => (n == null ? "—" : Number(n).toLocaleString("en-US"));
+const stages = [
+  ["", "All people", "total"],
+  ["registration", "Registered", "registrations"],
+  ["attended", "Attended", "attended"],
+  ["replay", "Replay", "replays"],
+  ["viewedcta", "Saw CTA", "viewedcta"],
+  ["clickedcta", "Clicked CTA", "clickedcta"],
+  ["purchase", "Purchased", "purchases"],
+];
+const eventDay = new Intl.DateTimeFormat("en-US", {
+  timeZone: "America/Los_Angeles",
+  weekday: "long",
+  month: "short",
+  day: "numeric",
+  year: "numeric",
+});
+const time = new Intl.DateTimeFormat("en-US", {
+  timeZone: "America/Los_Angeles",
+  hour: "numeric",
+  minute: "2-digit",
+});
+export function ReportHeader({ title, note, children }) {
+  return (
+    <header className="v4-report-head">
+      <div>
+        <h1>{title}</h1>
+        {note && <p>{note}</p>}
+      </div>
+      <div className="v4-report-tools">{children}</div>
+    </header>
+  );
+}
+export function State({ loading, error, empty, onRetry }) {
+  return (
+    <div className="v4-report-state" role={error ? "alert" : "status"}>
+      {loading ? "Loading…" : error || empty}
+      {error && onRetry && (
+        <Button variant="outline" size="sm" onClick={onRetry}>
+          Retry
+        </Button>
+      )}
+    </div>
+  );
+}
+export function People({
+  contacts,
+  stats,
+  total,
+  offset,
+  pageSize,
+  setOffset,
+  search,
+  setSearch,
+  stage,
+  setStage,
+  salesPage,
+  setSalesPage,
+  pages,
+  onConfigure,
+  onOpen,
+  sourceLabel,
+  relativeTime,
+  loading,
+  error,
+  onRetry,
+}) {
+  const options = [
+    ["", "All sales pages"],
+    ...Array.from(new Set(Object.values(pages?.map || {})), (v) => [v, v]),
+  ];
+  return (
+    <div className="v4-report">
+      <ReportHeader
+        title="People"
+        note={
+          total == null
+            ? "Funnel contacts and their journeys."
+            : `${count(total)} ${total === 1 ? "contact" : "contacts"} ${stage || search || salesPage ? "matching your filters" : "in this workspace"}`
+        }
+      >
+        {onConfigure && (
+          <Button variant="outline" onClick={onConfigure}>
+            <Settings2 />
+            Sales pages
+          </Button>
+        )}
+      </ReportHeader>
+      <div className="v4-directory">
+        <aside className="v4-stage-list">
+          <h2>Funnel stage</h2>
+          {stages.map(([id, label, key]) => (
+            <button
+              key={key}
+              aria-pressed={id === stage}
+              onClick={() => setStage(id)}
+            >
+              {label}
+              <span>{count(stats?.[key])}</span>
+            </button>
+          ))}
+        </aside>
+        <section className="v4-contact-results">
+          <div className="v4-report-tools">
+            <div className="v4-searchbox">
+              <Search />
+              <Input
+                type="search"
+                aria-label="Search people"
+                placeholder="Search name, email or phone"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+              />
+            </div>
+            {options.length > 1 && (
+              <Choice
+                label="Sales page"
+                name={salesPage || "All sales pages"}
+                options={options}
+                value={salesPage}
+                onChange={setSalesPage}
+              />
+            )}
+          </div>
+          {loading || error || !contacts.length ? (
+            <State
+              loading={loading}
+              error={error}
+              empty="No contacts found."
+              onRetry={onRetry}
+            />
+          ) : (
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  {["Contact", "Stage", "Source / visits", "Last seen"].map(
+                    (l, i) => (
+                      <TableHead
+                        key={l}
+                        className={i > 1 ? "v4-wide-cell" : ""}
+                      >
+                        {l}
+                      </TableHead>
+                    ),
+                  )}
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {contacts.map((c, i) => (
+                  <TableRow key={c.contact_id || c.email || i}>
+                    <TableCell>
+                      <button
+                        className="v4-person-link"
+                        onClick={() => onOpen(c)}
+                      >
+                        <span className="v4-person-icon">
+                          <UserRound size={16} />
+                        </span>
+                        <span>
+                          <strong>
+                            {c.name || c.email || c.phone || "Unknown person"}
+                          </strong>
+                          <small>
+                            {[c.email, c.phone].filter(Boolean).join(" · ")}
+                          </small>
+                          {(c.is_shared_ip ||
+                            c.has_linked ||
+                            c.sales_pages_hit?.length > 0) && (
+                            <small>
+                              {[
+                                c.is_shared_ip && "Shared IP",
+                                c.has_linked && "Linked identities",
+                                ...(c.sales_pages_hit || []),
+                              ]
+                                .filter(Boolean)
+                                .join(" · ")}
+                            </small>
+                          )}
+                        </span>
+                      </button>
+                    </TableCell>
+                    <TableCell>
+                      <Badge variant="secondary">
+                        {stages.find(([id]) => id === c.stage)?.[1] ||
+                          c.stage ||
+                          "Unknown"}
+                      </Badge>
+                    </TableCell>
+                    <TableCell className="v4-wide-cell">
+                      {sourceLabel(c.attribution) || "—"}
+                      <small>
+                        {c.is_tracked
+                          ? `${count(c.visit_count)} visits`
+                          : "Legacy contact"}
+                      </small>
+                    </TableCell>
+                    <TableCell className="v4-wide-cell">
+                      {c.last_activity ? relativeTime(c.last_activity) : "—"}
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          )}
+          {total > pageSize && (
+            <footer className="v4-directory-paging">
+              <span>
+                {offset + 1}–{Math.min(offset + pageSize, total)} of{" "}
+                {count(total)}
+              </span>
+              <Button
+                variant="outline"
+                size="icon"
+                disabled={!offset}
+                aria-label="Previous page"
+                onClick={() => setOffset(Math.max(0, offset - pageSize))}
+              >
+                <ChevronLeft />
+              </Button>
+              <Button
+                variant="outline"
+                size="icon"
+                disabled={offset + pageSize >= total}
+                aria-label="Next page"
+                onClick={() => setOffset(offset + pageSize)}
+              >
+                <ChevronRight />
+              </Button>
+            </footer>
+          )}
+        </section>
+      </div>
+    </div>
+  );
+}
+export function EmailReport({ report, loading, error, onRefresh, onOpen }) {
+  const sources = report?.sources || [];
+  return (
+    <div className="v4-report">
+      <ReportHeader
+        title="Email report"
+        note={
+          report?.totals?.window_days
+            ? `Purchases within ${report.totals.window_days} days of an email click.`
+            : "Clicks and attributed purchases by email source."
+        }
+      >
+        <Button variant="outline" onClick={onRefresh}>
+          <RefreshCw />
+          Refresh
+        </Button>
+      </ReportHeader>
+      <dl className="v4-email-totals">
+        {[
+          ["clicks", "Clicks"],
+          ["people", "People"],
+          ["buyers", "Buyers"],
+          ["conversion", "Conversion"],
+        ].map(([key, label]) => (
+          <div key={key}>
+            <dt>{label}</dt>
+            <dd>
+              {count(report?.totals?.[key])}
+              {key === "conversion" &&
+                report?.totals?.conversion != null &&
+                "%"}
+            </dd>
+          </div>
+        ))}
+      </dl>
+      <h2 className="v4-report-subhead">Email sources</h2>
+      {loading || error || !sources.length ? (
+        <State
+          loading={loading}
+          error={error}
+          empty="No email clicks tracked yet."
+          onRetry={onRefresh}
+        />
+      ) : (
+        <div className="v4-email-list">
+          {sources.map((r, i) => (
+            <button key={r.source || i} onClick={() => onOpen(r.source)}>
+              <span className="v4-source-name">
+                <Mail size={17} />
+                <strong>{r.source || "Unspecified source"}</strong>
+              </span>
+              <span className="v4-source-data">
+                {[
+                  ["Clicks", r.clicks],
+                  ["People", r.people],
+                  ["Buyers", r.buyers],
+                  [
+                    "Conversion",
+                    r.conversion == null ? null : r.conversion + "%",
+                  ],
+                ].map(([l, v]) => (
+                  <span key={l}>
+                    <small>{l}</small>
+                    {v ?? "—"}
+                  </span>
+                ))}
+              </span>
+              <ChevronRight size={16} />
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+export function Activity({ result, filter, types, onFilter }) {
+  const groups = useMemo(() => {
+    const byDay = new Map();
+    for (const ev of result?.rows || []) {
+      const key = eventDay.format(new Date(ev.event_time));
+      if (!byDay.has(key)) byDay.set(key, []);
+      byDay.get(key).push(ev);
+    }
+    return [...byDay];
+  }, [result]);
+  return (
+    <div className="v4-report">
+      <ReportHeader
+        title="Activity"
+        note="Recent funnel events in Pacific time."
+      >
+        <Choice
+          label="Event type"
+          name={types.get(filter) || "All events"}
+          value={filter}
+          onChange={onFilter}
+          options={Array.from([["", "All events"], ...types])}
+        />
+      </ReportHeader>
+      {!result || result.error || !groups.length ? (
+        <State
+          loading={!result}
+          error={result?.error}
+          empty="No events for this filter."
+        />
+      ) : (
+        groups.map(([day, rows]) => (
+          <section className="v4-timeline" key={day}>
+            <h2>{day}</h2>
+            <Accordion type="multiple">
+              {rows.map((ev, i) => (
+                <AccordionItem key={ev.id || i} value={String(ev.id || i)}>
+                  <AccordionTrigger>
+                    <time dateTime={ev.event_time}>
+                      {time.format(new Date(ev.event_time))}
+                    </time>
+                    <span className="v4-event-icon">
+                      <Radio size={16} />
+                    </span>
+                    <span>
+                      <strong>
+                        {types.get(ev.event_type) || ev.event_type}
+                      </strong>
+                      <small>
+                        {ev.name ||
+                          ev.email ||
+                          ev.phone ||
+                          "No contact details"}
+                      </small>
+                    </span>
+                  </AccordionTrigger>
+                  <AccordionContent>
+                    <dl>
+                      {[
+                        ["Email", ev.email],
+                        ["Phone", ev.phone],
+                        ...Object.entries(ev.metadata || {}),
+                      ]
+                        .filter(([, v]) => v != null && v !== "")
+                        .map(([k, v]) => (
+                          <div key={k}>
+                            <dt>{k.replaceAll("_", " ")}</dt>
+                            <dd>
+                              {typeof v === "object"
+                                ? JSON.stringify(v)
+                                : String(v)}
+                            </dd>
+                          </div>
+                        ))}
+                    </dl>
+                    {!ev.email &&
+                      !ev.phone &&
+                      !Object.keys(ev.metadata || {}).length &&
+                      "No additional details."}
+                  </AccordionContent>
+                </AccordionItem>
+              ))}
+            </Accordion>
+          </section>
+        ))
+      )}
+    </div>
+  );
+}
