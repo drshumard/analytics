@@ -1,0 +1,240 @@
+.variant-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 250px), 1fr));
+  gap: 12px;
+  min-width: 0;
+  color: #18202d;
+  font-variant-numeric: tabular-nums;
+}
+.variant-cards .vc-card {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-start;
+  gap: 0;
+  padding: 0;
+  min-width: 0;
+  border: 1px solid #dce1e8;
+  border-radius: 9px;
+  background: white;
+  box-shadow: none;
+}
+.variant-cards .vc-head {
+  display: block;
+  padding: 15px 16px 10px;
+}
+.variant-cards .vc-head h3 {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 5px;
+  margin: 0 0 8px;
+  font: inherit;
+  font-size: 14px;
+  line-height: 1.3;
+  font-weight: 570;
+  letter-spacing: -0.017em;
+}
+.variant-cards .vc-head h3 svg {
+  flex: none;
+  color: #617089;
+}
+.variant-cards .vc-head-number {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: clamp(22px, 2.1vw, 31px);
+  font-weight: 550;
+  line-height: 1.12;
+  letter-spacing: -0.047em;
+}
+.variant-cards .vc-head-number small,
+.variant-cards .vc-head p,
+.variant-cards .vc-basis,
+.variant-cards .vc-detail {
+  color: #566071;
+  font-size: 12px;
+  font-weight: 430;
+  line-height: 1.4;
+  letter-spacing: 0;
+}
+.variant-cards .vc-head p {
+  margin: 4px 0 0;
+}
+.variant-cards .vc-body {
+  margin-top: 0;
+  padding: 0 16px 13px;
+}
+.variant-cards .vc-basis {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 2px 7px;
+  padding: 7px 0 5px;
+  margin: 0 0 2px;
+  border-top: 1px solid #e6e9ee;
+}
+.variant-cards [data-arm] {
+  --vc-swatch: #637087;
+  background-color: var(--vc-swatch);
+}
+.variant-cards [data-arm="A"] {
+  --vc-swatch: #526ed5;
+}
+.variant-cards [data-arm="B"] {
+  --vc-swatch: #28887c;
+}
+.variant-cards [data-arm="C"] {
+  --vc-swatch: #b97729;
+}
+.variant-cards [data-arm="undetected"] {
+  background: repeating-linear-gradient(135deg, #8590a1 0 2px, #e2e6ed 2px 4px);
+}
+.variant-cards .vc-split {
+  display: flex;
+  overflow: hidden;
+  border-radius: 4px;
+  height: 11px;
+  gap: 2px;
+  background: #f0f2f6;
+  margin: 6px 0 8px;
+}
+.variant-cards .vc-split span {
+  flex-shrink: 1;
+  min-width: 0;
+}
+.variant-cards .vc-lines {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.variant-cards .vc-lines li {
+  margin: 0;
+  padding: 5px 0;
+  border-top: 1px solid #edf0f3;
+  color: #263145;
+}
+.variant-cards .vc-lines li:first-child {
+  border-top: 0;
+}
+.variant-cards .vc-line-top {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  font-size: 12px;
+  line-height: 1.3;
+}
+.variant-cards .vc-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-right: auto;
+  min-width: 0;
+  font-weight: 530;
+}
+.variant-cards .vc-marker {
+  display: inline-block;
+  flex: 0 0 7px;
+  width: 7px;
+  height: 7px;
+  border-radius: 2px;
+}
+.variant-cards .vc-line-top strong {
+  min-width: 3.7em;
+  text-align: right;
+  font-weight: 580;
+}
+.variant-cards .vc-amount {
+  color: #546071;
+}
+.variant-cards .vc-detail {
+  display: block;
+  margin: 3px 0 0 13px;
+  font-size: 11px;
+}
+.variant-cards .vc-rate-track {
+  height: 3px;
+  overflow: hidden;
+  margin: 4px 0 0 13px;
+  background: #eef0f5;
+  border-radius: 4px;
+}
+.variant-cards .vc-rate-track i {
+  display: block;
+  height: 100%;
+}
+@media (min-width: 661px) and (max-width: 1180px) {
+  .variant-cards {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 660px) {
+  .variant-cards {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
+  }
+  .variant-cards .vc-head {
+    padding: 13px 14px 8px;
+  }
+  .variant-cards .vc-body {
+    padding: 0 14px 11px;
+  }
+  .variant-cards .vc-line-top,
+  .variant-cards .vc-head p,
+  .variant-cards .vc-basis {
+    font-size: 13px;
+  }
+}
+
+.variant-cards .vc-mobile-picker {
+  display: none;
+}
+.variant-cards .vc-panel {
+  display: flex;
+  min-width: 0;
+}
+.variant-cards .vc-panel > .vc-card {
+  width: 100%;
+}
+@media (max-width: 660px) {
+  .variant-cards .vc-panel[data-active="false"] {
+    display: none;
+  }
+  .variant-cards .vc-mobile-picker {
+    display: flex;
+    margin: 0;
+    padding: 2px;
+    border: 1px solid #dce1e8;
+    border-radius: 7px;
+    background: #f3f5f8;
+    min-width: 0;
+  }
+  .variant-cards .vc-mobile-picker label {
+    flex: 1 1 auto;
+    position: relative;
+    min-width: 44px;
+    cursor: pointer;
+  }
+  .variant-cards .vc-mobile-picker span {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 44px;
+    white-space: nowrap;
+    border-radius: 4px;
+    font-size: 12px;
+    font-weight: 500;
+    letter-spacing: -0.015em;
+    color: #4d5768;
+  }
+  .variant-cards .vc-mobile-picker input:checked + span {
+    color: #1e3eac;
+    background: white;
+    box-shadow: 0 1px 3px #1a244325;
+  }
+  .variant-cards .vc-mobile-picker input:focus-visible + span {
+    outline: 2px solid #3155d9;
+    outline-offset: -2px;
+  }
+}

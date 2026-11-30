@@ -1,5 +1,5 @@
 import renderMd from "./message-content";
-import { useState } from "react";
+import { useCallback, useRef, useState, useSyncExternalStore } from "react";
 import {
   ArrowUp,
   ArrowUpRight,
@@ -10,8 +10,10 @@ import {
   ListChecks,
   LoaderCircle,
   MessageSquare,
+  PanelLeftOpen,
   Plus,
-  Sparkles,
+  MessageCircle,
+  MessagesSquare,
   SquarePen,
   Trash2,
   Wrench,
@@ -34,6 +36,13 @@ import "./conversation.css";
 const stamp = new Intl.DateTimeFormat("en-US", { dateStyle: "medium" });
 const promptIcons = [Clock3, Layers2, ChartNoAxesCombined];
 const workerIcons = [SquarePen, Wrench, ListChecks];
+const desktopQuery = "(min-width: 1024px)";
+const isDesktop = () => window.matchMedia(desktopQuery).matches;
+function subscribeDesktop(update) {
+  const media = window.matchMedia(desktopQuery);
+  media.addEventListener("change", update);
+  return () => media.removeEventListener("change", update);
+}
 
 function PromptList({ prompts, onSend, busy, isWorker, compact }) {
   return (
@@ -66,6 +75,8 @@ function PromptList({ prompts, onSend, busy, isWorker, compact }) {
 function History({
   history,
   historyLoading,
+  historyError,
+  retryHistory,
   activeId,
   openChat,
   deleteChat,
@@ -75,9 +86,21 @@ function History({
   isWorker,
   close,
   compact,
+  historyFirst,
 }) {
   const [query, setQuery] = useState("");
   const [confirmId, setConfirmId] = useState(null);
+  const searchRef = useRef(null);
+  const contentsRef = useRef(null);
+  function cancelDelete() {
+    const id = confirmId;
+    setConfirmId(null);
+    requestAnimationFrame(() =>
+      contentsRef.current
+        ?.querySelector(`[data-delete-id="${CSS.escape(id)}"]`)
+        ?.focus(),
+    );
+  }
   const matched = [...history]
     .sort((a, b) => Date.parse(b.updated_at) - Date.parse(a.updated_at))
     .filter((c) => c.title?.toLowerCase().includes(query.trim().toLowerCase()));
@@ -96,8 +119,23 @@ function History({
     if (!groups.has(name)) groups.set(name, []);
     groups.get(name).push(chat);
   }
+  const suggestions = !query && prompts?.length > 0 && (
+    <section>
+      <h3>Saved prompts</h3>
+      <PromptList
+        prompts={prompts}
+        busy={busy}
+        isWorker={isWorker}
+        compact
+        onSend={(text) => {
+          close?.();
+          onSend(text);
+        }}
+      />
+    </section>
+  );
   return (
-    <div className="con-history-contents">
+    <div ref={contentsRef} className="con-history-contents">
       {compact && (
         <div className="con-history-bar">
           <h2>Conversation history</h2>
@@ -112,6 +150,7 @@ function History({
         </div>
       )}
       <Input
+        ref={searchRef}
         type="search"
         aria-label="Find a conversation"
         placeholder="Find a conversation…"
@@ -119,27 +158,21 @@ function History({
         onChange={(e) => setQuery(e.target.value)}
       />
       <div className="con-history-scroll">
-        {!query && (
-          <section>
-            <h3>Saved prompts</h3>
-            <PromptList
-              prompts={prompts}
-              busy={busy}
-              isWorker={isWorker}
-              compact
-              onSend={(text) => {
-                close();
-                onSend(text);
-              }}
-            />
-          </section>
-        )}
+        {!historyFirst && suggestions}
         {historyLoading && (
           <p role="status" className="con-subtle">
             Loading conversations…
           </p>
         )}
-        {!historyLoading && !matched.length && (
+        {historyError && (
+          <div className="con-history-error">
+            <p role="alert">Conversation history could not be loaded</p>
+            <Button variant="outline" size="sm" onClick={retryHistory}>
+              Retry history
+            </Button>
+          </div>
+        )}
+        {!historyLoading && !historyError && !matched.length && (
           <p className="con-subtle">
             {query ? "No matching conversations." : "No conversations yet."}
           </p>
@@ -160,7 +193,8 @@ function History({
                       <Button
                         size="sm"
                         variant="ghost"
-                        onClick={() => setConfirmId(null)}
+                        autoFocus
+                        onClick={cancelDelete}
                       >
                         Cancel
                       </Button>
@@ -170,6 +204,7 @@ function History({
                         onClick={() => {
                           deleteChat(chat.id);
                           setConfirmId(null);
+                          searchRef.current?.focus();
                         }}
                       >
                         Delete
@@ -181,11 +216,12 @@ function History({
                     <button
                       type="button"
                       className="con-history-item"
+                      title={chat.title || "Untitled conversation"}
                       disabled={busy}
                       aria-current={activeId === chat.id ? "true" : undefined}
                       onClick={() => {
                         openChat(chat.id);
-                        close();
+                        close?.();
                       }}
                     >
                       <span>{chat.title || "Untitled conversation"}</span>
@@ -199,6 +235,7 @@ function History({
                     <Button
                       size="icon"
                       variant="ghost"
+                      data-delete-id={chat.id}
                       aria-label={"Delete " + chat.title}
                       disabled={busy}
                       onClick={() => setConfirmId(chat.id)}
@@ -211,21 +248,34 @@ function History({
             ))}
           </section>
         ))}
+        {historyFirst && suggestions}
       </div>
     </div>
   );
 }
 
-function HistoryControl({ compact, ...props }) {
+function HistoryControl({
+  compact,
+  fullChat,
+  sidebarRef,
+  triggerRef,
+  ...props
+}) {
   const [open, setOpen] = useState(false);
+  const drawerTitleRef = useRef(null);
   const trigger = (
     <Button
+      ref={triggerRef}
       variant="outline"
-      className="con-toolbar-btn"
+      className={
+        fullChat
+          ? "con-toolbar-btn con-chat-history-trigger"
+          : "con-toolbar-btn"
+      }
       title="Conversation history"
       aria-label="Open conversation history"
     >
-      <Clock3 />
+      {fullChat ? <PanelLeftOpen /> : <Clock3 />}
       <span>History</span>
     </Button>
   );
@@ -252,12 +302,30 @@ function HistoryControl({ compact, ...props }) {
     <Sheet open={open} onOpenChange={setOpen}>
       <SheetTrigger asChild>{trigger}</SheetTrigger>
       <SheetContent
-        side="right"
-        className="con-history-sheet"
+        side={fullChat ? "left" : "right"}
+        className={
+          fullChat
+            ? "con-history-sheet con-history-drawer"
+            : "con-history-sheet"
+        }
+        onOpenAutoFocus={(event) => {
+          if (fullChat) {
+            event.preventDefault();
+            drawerTitleRef.current?.focus();
+          }
+        }}
+        onCloseAutoFocus={(event) => {
+          if (fullChat && isDesktop()) {
+            event.preventDefault();
+            sidebarRef.current?.querySelector("input")?.focus();
+          }
+        }}
         aria-describedby={undefined}
       >
         <SheetHeader>
-          <SheetTitle>Conversation history</SheetTitle>
+          <SheetTitle ref={drawerTitleRef} tabIndex={fullChat ? -1 : undefined}>
+            Conversation history
+          </SheetTitle>
         </SheetHeader>
         {contents}
       </SheetContent>
@@ -273,6 +341,8 @@ export default function Conversation({
   quickPrompts,
   history,
   historyLoading,
+  historyError,
+  retryHistory,
   activeId,
   openChat,
   deleteChat,
@@ -286,13 +356,43 @@ export default function Conversation({
   inputRef,
   chatEndRef,
   onClose,
+  onExpand,
+  threadPending,
+  threadError,
+  retryThread,
 }) {
+  const fullChat = !isWorker && !compact;
+  const desktop = useSyncExternalStore(subscribeDesktop, isDesktop);
+  const showSidebar = fullChat && desktop;
+  const sidebarRef = useRef(null);
+  const historyTriggerRef = useRef(null);
+  const attachSidebar = useCallback((node) => {
+    if (!node && sidebarRef.current?.contains(document.activeElement)) {
+      requestAnimationFrame(() => historyTriggerRef.current?.focus());
+    }
+    sidebarRef.current = node;
+  }, []);
+  const threadUnavailable = threadPending || threadError;
   const empty = chatMsgs.length === 0 && !chatLoading;
   const chatTitle =
     history.find((item) => item.id === activeId)?.title ||
     chatMsgs.find((m) => m.role === "user")?.content;
-  const Icon = isWorker ? Wrench : Sparkles;
-  const title = isWorker ? "AI worker" : "AI insights";
+  const Icon = isWorker ? Wrench : compact ? MessageCircle : MessagesSquare;
+  const title = isWorker ? "AI worker" : "Chat";
+  const historyProps = {
+    history,
+    historyLoading,
+    historyError,
+    retryHistory,
+    activeId,
+    openChat,
+    deleteChat,
+    prompts: fullChat && (empty || threadUnavailable) ? [] : quickPrompts,
+    busy: chatLoading,
+    onSend: sendMessage,
+    isWorker,
+    historyFirst: fullChat,
+  };
   const composer = (
     <form
       className="con-composer"
@@ -338,7 +438,7 @@ export default function Conversation({
       </div>
     </form>
   );
-  return (
+  const room = (
     <section
       className={
         "con-room" +
@@ -354,23 +454,22 @@ export default function Conversation({
           </span>
           <div>
             <h1>{compact ? "Quick insights" : title}</h1>
-            {!empty && chatTitle && <p title={chatTitle}>{chatTitle}</p>}
+            {!threadUnavailable && !empty && chatTitle && (
+              <p title={chatTitle}>{chatTitle}</p>
+            )}
           </div>
         </div>
         <div className="con-toolbar">
-          <HistoryControl
-            compact={compact}
-            history={history}
-            historyLoading={historyLoading}
-            activeId={activeId}
-            openChat={openChat}
-            deleteChat={deleteChat}
-            prompts={quickPrompts}
-            busy={chatLoading}
-            onSend={sendMessage}
-            isWorker={isWorker}
-          />
-          {!empty && (
+          {!showSidebar && (
+            <HistoryControl
+              {...historyProps}
+              compact={compact}
+              fullChat={fullChat}
+              sidebarRef={sidebarRef}
+              triggerRef={historyTriggerRef}
+            />
+          )}
+          {!threadUnavailable && !empty && (
             <Button
               variant="outline"
               className="con-toolbar-btn"
@@ -397,7 +496,7 @@ export default function Conversation({
             <Button
               size="icon"
               variant="ghost"
-              aria-label="Close AI insights"
+              aria-label="Close quick insights"
               onClick={onClose}
             >
               <X />
@@ -405,7 +504,23 @@ export default function Conversation({
           )}
         </div>
       </header>
-      {empty ? (
+      {threadUnavailable ? (
+        <div className="con-thread-state">
+          {threadPending ? (
+            <p role="status">
+              <LoaderCircle size={16} aria-hidden="true" />
+              Loading conversation…
+            </p>
+          ) : (
+            <>
+              <p role="alert">Conversation could not be loaded</p>
+              <Button variant="outline" onClick={retryThread}>
+                Try again
+              </Button>
+            </>
+          )}
+        </div>
+      ) : empty ? (
         <div className="con-empty-scroll">
           <div className="con-start">
             <h2>
@@ -471,10 +586,40 @@ export default function Conversation({
         </>
       )}
       <footer className="con-footnote">
-        {isWorker
-          ? "Worker actions change funnel data and are recorded in the audit log."
-          : "Verify important figures against your daily records."}
+        {compact ? (
+          <Button
+            variant="outline"
+            className="v4-chat-expand"
+            onClick={onExpand}
+          >
+            <MessagesSquare aria-hidden="true" />
+            Open in Chat
+          </Button>
+        ) : isWorker ? (
+          "Worker actions change funnel data and are recorded in the audit log."
+        ) : (
+          "Verify important figures against your daily records."
+        )}
       </footer>
     </section>
+  );
+  if (!fullChat) return room;
+  return (
+    <div className="con-workspace">
+      {showSidebar && (
+        <aside
+          className="con-history-sidebar"
+          ref={attachSidebar}
+          aria-label="Conversation history"
+        >
+          <h2>
+            <Clock3 size={16} aria-hidden="true" />
+            Conversation history
+          </h2>
+          <History {...historyProps} />
+        </aside>
+      )}
+      {room}
+    </div>
   );
 }

@@ -10,10 +10,11 @@ import {
   Layers2,
   Mail,
   Menu,
+  MessageCircle,
+  MessagesSquare,
   Plus,
   RefreshCw,
   SlidersHorizontal,
-  Sparkles,
   Table2,
   UsersRound,
   WandSparkles,
@@ -37,11 +38,12 @@ import {
 
 const groups = [
   {
-    title: "Performance",
+    title: "Pages",
     routes: [
       ["dash", "Daily brief", CalendarDays],
       ["records", "Daily records", Table2],
       ["analysis", "Period analysis", ChartNoAxesCombined],
+      ["chat", "Chat", MessagesSquare],
     ],
   },
   {
@@ -50,7 +52,6 @@ const groups = [
       ["crm", "People", UsersRound],
       ["emailreport", "Email report", Mail],
       ["events", "Activity", Activity],
-      ["insights", "AI insights", Sparkles],
     ],
   },
   {
@@ -87,6 +88,7 @@ export function Workspace({
   account,
   actions,
   onQuick,
+  quickOpen,
   onRefresh,
   children,
   mainRef,
@@ -96,6 +98,7 @@ export function Workspace({
   const current =
     view === "entry" ? "dash" : view === "custom" ? "custom-list" : view;
   const visibleGroups = isAdmin ? groups : groups.slice(0, 2);
+  const showQuick = !["chat", "worker"].includes(view);
   const showEntry = isAdmin && ["dash", "records", "analysis"].includes(view);
   function routeItem([id, label, Icon]) {
     return (
@@ -166,6 +169,9 @@ export function Workspace({
                   aria-current={id === current ? "page" : undefined}
                   onClick={() => onNavigate(id)}
                 >
+                  {id === "chat" && (
+                    <MessagesSquare size={15} aria-hidden="true" />
+                  )}
                   {label}
                 </button>
               ))}
@@ -190,22 +196,6 @@ export function Workspace({
               ))}
             </nav>
             <div className="v4-utilities">
-              {view !== "insights" && view !== "worker" && (
-                <Tooltip>
-                  <TooltipTrigger asChild>
-                    <Button
-                      variant="ghost"
-                      size="icon"
-                      className="v4-quick-button"
-                      aria-label="Quick insights"
-                      onClick={onQuick}
-                    >
-                      <Sparkles />
-                    </Button>
-                  </TooltipTrigger>
-                  <TooltipContent>Quick insights</TooltipContent>
-                </Tooltip>
-              )}
               {showEntry && (
                 <Button
                   className="v4-entry"
@@ -296,10 +286,29 @@ export function Workspace({
           id="app-main"
           ref={mainRef}
           tabIndex={-1}
-          className={`v4-main ${["worker", "insights"].includes(view) ? "v4-conversation-main" : ""}`}
+          className={`v4-main ${showQuick ? "v4-main-with-quick" : "v4-conversation-main"}`}
         >
           {children}
         </main>
+        {showQuick && (
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button
+                type="button"
+                size="icon"
+                className="v4-quick-fab"
+                aria-label="Quick insights"
+                aria-haspopup="dialog"
+                aria-expanded={quickOpen}
+                hidden={quickOpen}
+                onClick={onQuick}
+              >
+                <MessageCircle aria-hidden="true" />
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent side="left">Quick insights</TooltipContent>
+          </Tooltip>
+        )}
       </div>
     </TooltipProvider>
   );

@@ -11,17 +11,6 @@ import {
   SlidersHorizontal,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Checkbox } from "@/components/ui/checkbox";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-  DialogTrigger,
-} from "@/components/ui/dialog";
-import { Input } from "@/components/ui/input";
 import {
   Select,
   SelectContent,
@@ -39,6 +28,8 @@ import {
 } from "@/components/ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { DAY, dayTime, periodLabel } from "../reporting-period";
+import { display, metricLabel, numbers, signed } from "./analysis-format";
+import VariantComparison from "./VariantComparison";
 import "./analysis.css";
 
 const weekday = new Intl.DateTimeFormat("en-US", {
@@ -63,31 +54,6 @@ const compact = new Intl.NumberFormat("en-US", {
   notation: "compact",
   maximumSignificantDigits: 3,
 });
-const numbers = new Intl.NumberFormat("en-US", { maximumFractionDigits: 2 });
-const dollars = new Intl.NumberFormat("en-US", {
-  style: "currency",
-  currency: "USD",
-});
-const decimals = new Intl.NumberFormat("en-US", {
-  minimumFractionDigits: 2,
-  maximumFractionDigits: 2,
-});
-
-function metricLabel(metric) {
-  return metric.label + (metric.agg === "avg" ? " (daily average)" : "");
-}
-
-function display(value, format) {
-  if (!Number.isFinite(value)) return "—";
-  if (format === "currency") return dollars.format(value);
-  if (format === "decimal") return decimals.format(value);
-  return numbers.format(value) + (format === "percent" ? "%" : "");
-}
-
-function signed(value) {
-  return (value > 0 ? "+" : "") + numbers.format(value);
-}
-
 function niceAxis(values) {
   const low = Math.min(0, ...values);
   const high = Math.max(0, ...values);
@@ -109,7 +75,7 @@ function niceAxis(values) {
 
 function TrendChart({ metric, prior, index, onSelect }) {
   const area = useRef(null);
-  const [width, setWidth] = useState(600);
+  const [{ width, height }, setSize] = useState({ width: 600, height: 218 });
   const [hover, setHover] = useState(null);
   const [focused, setFocused] = useState(false);
   const patternId = useId().replaceAll(":", "");
@@ -121,9 +87,12 @@ function TrendChart({ metric, prior, index, onSelect }) {
   useEffect(() => {
     const root = area.current;
     if (!root) return;
-    const resize = new ResizeObserver(([entry]) =>
-      setWidth(Math.max(170, Math.floor(entry.contentRect.width))),
-    );
+    const resize = new ResizeObserver(([{ contentRect }]) => {
+      setSize({
+        width: Math.max(170, Math.floor(contentRect.width)),
+        height: Math.max(1, contentRect.height),
+      });
+    });
     resize.observe(root);
     return () => resize.disconnect();
   }, []);
@@ -143,7 +112,6 @@ function TrendChart({ metric, prior, index, onSelect }) {
   const left =
     12 + Math.max(...ticks.map((tick) => formatTick(tick).length)) * 7;
   const right = width - 12;
-  const height = width < 460 ? 192 : 218;
   const bottom = height - 27;
   const top = 10;
   const start = days[0].time;
@@ -197,6 +165,7 @@ function TrendChart({ metric, prior, index, onSelect }) {
     <div
       className="pa-chart"
       ref={area}
+      style={{ "--pa-plot-height": width < 460 ? "12rem" : "13.625rem" }}
       tabIndex={0}
       role="slider"
       aria-label={metric.label + " by day"}
@@ -742,309 +711,6 @@ function Trends({
   );
 }
 
-function initialMetrics(metrics) {
-  const recommended = metrics.filter((m) => m.defaultVisible);
-  return (recommended.length ? recommended : metrics.slice(0, 5)).map(
-    (m) => m.id,
-  );
-}
-
-function MetricPicker({ metrics, selected, onApply }) {
-  const [open, setOpen] = useState(false);
-  const [draft, setDraft] = useState([]);
-  const [query, setQuery] = useState("");
-  const visible = metrics.filter((m) =>
-    m.label.toLowerCase().includes(query.trim().toLowerCase()),
-  );
-  return (
-    <Dialog
-      open={open}
-      onOpenChange={(next) => {
-        if (next) {
-          setDraft(selected);
-          setQuery("");
-        }
-        setOpen(next);
-      }}
-    >
-      <DialogTrigger asChild>
-        <Button variant="outline">
-          <SlidersHorizontal />
-          Metrics <span className="pa-count">{selected.length}</span>
-        </Button>
-      </DialogTrigger>
-      <DialogContent className="pa-picker">
-        <DialogHeader>
-          <DialogTitle>Comparison metrics</DialogTitle>
-          <DialogDescription>
-            Choose the measures to compare across variants.
-          </DialogDescription>
-        </DialogHeader>
-        <Input
-          type="search"
-          aria-label="Search comparison metrics"
-          placeholder="Find a metric…"
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-        />
-        <div className="pa-bulk">
-          <Button
-            size="sm"
-            variant="ghost"
-            onClick={() => setDraft(metrics.map((m) => m.id))}
-          >
-            Select all
-          </Button>
-          <Button size="sm" variant="ghost" onClick={() => setDraft([])}>
-            Clear
-          </Button>
-          <Button
-            size="sm"
-            variant="ghost"
-            onClick={() => setDraft(initialMetrics(metrics))}
-          >
-            Restore defaults
-          </Button>
-        </div>
-        <div className="pa-picker-list">
-          {visible.map((m) => (
-            <label key={m.id}>
-              <Checkbox
-                checked={draft.includes(m.id)}
-                onCheckedChange={(checked) =>
-                  setDraft(
-                    checked
-                      ? [...draft, m.id]
-                      : draft.filter((id) => id !== m.id),
-                  )
-                }
-              />
-              <span>
-                {metricLabel(m)}
-                {m.description && <small>{m.description}</small>}
-              </span>
-            </label>
-          ))}
-          {!visible.length && <p className="pa-empty">No matching metrics.</p>}
-        </div>
-        <DialogFooter className="pa-picker-foot">
-          <span aria-live="polite">{draft.length} selected</span>
-          <Button
-            disabled={!draft.length}
-            onClick={() => {
-              onApply(draft);
-              setOpen(false);
-            }}
-          >
-            Apply metrics
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
-  );
-}
-
-function cellChange(cell, baseline, format) {
-  if (!Number.isFinite(cell?.value) || !Number.isFinite(baseline?.value))
-    return "";
-  if (cell.coverageKey !== baseline.coverageKey)
-    return "Different reporting days";
-  const difference = cell.value - baseline.value;
-  if (format === "percent") return signed(difference) + " pp";
-  if (baseline.value === 0) return "Zero baseline";
-  return (
-    signed(Math.round((difference / Math.abs(baseline.value)) * 1000) / 10) +
-    "%"
-  );
-}
-
-function Variants({ data }) {
-  const [reference, setReference] = useState("A");
-  const [picked, setPicked] = useState(null);
-  const [pickedMetrics, setPickedMetrics] = useState(null);
-  if (!data)
-    return (
-      <p className="pa-empty" role="status">
-        Loading comparison…
-      </p>
-    );
-  const { variants, metrics, expectedDays } = data;
-  const visible = variants.filter((v) =>
-    picked ? picked.includes(v.id) : v.id === "A" || v.id === "B",
-  );
-  const baseline = visible.find((v) => v.id === reference) || visible[0];
-  const ordered = baseline
-    ? [baseline, ...visible.filter((v) => v.id !== baseline.id)]
-    : [];
-  const ids = pickedMetrics ?? initialMetrics(metrics);
-  const shown = metrics.filter((m) => ids.includes(m.id));
-  const hasData = shown.some((m) =>
-    visible.some((v) => m.values[v.id]?.days > 0),
-  );
-  return (
-    <section className="pa-panel pa-comparison" aria-label="Variant comparison">
-      <header className="pa-panel-head">
-        <div>
-          <h2>Variant comparison</h2>
-          <p>
-            {expectedDays} eligible {expectedDays === 1 ? "day" : "days"}
-            {data.includesToday && " · Includes today so far · PT"}
-            {data.excludedBeforeStart > 0 &&
-              data.testStartLabel &&
-              " · Test started " + data.testStartLabel}
-          </p>
-        </div>
-        {metrics.length > 0 && (
-          <MetricPicker
-            metrics={metrics}
-            selected={shown.map((m) => m.id)}
-            onApply={setPickedMetrics}
-          />
-        )}
-      </header>
-      <div className="pa-compare-controls">
-        <div
-          className="pa-variant-choices"
-          role="group"
-          aria-label="Variants to compare"
-        >
-          {variants.map((v) => {
-            const included = visible.includes(v);
-            return (
-              <Button
-                key={v.id}
-                size="sm"
-                variant="outline"
-                aria-pressed={included}
-                aria-label={v.label}
-                disabled={included && visible.length === 1}
-                onClick={() =>
-                  setPicked(
-                    included
-                      ? visible.filter((a) => a.id !== v.id).map((a) => a.id)
-                      : [...visible.map((a) => a.id), v.id],
-                  )
-                }
-              >
-                <span className="pa-check" aria-hidden="true">
-                  {included && <Check size={11} />}
-                </span>
-                {v.label}
-              </Button>
-            );
-          })}
-        </div>
-        {baseline && (
-          <div className="pa-baseline">
-            <span>Baseline</span>
-            <Select
-              value={baseline.id}
-              onValueChange={setReference}
-              disabled={visible.length === 1}
-            >
-              <SelectTrigger aria-label="Baseline variant">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {visible.map((v) => (
-                  <SelectItem value={v.id} key={v.id}>
-                    {v.label}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
-        )}
-      </div>
-      {hasData ? (
-        <>
-          <div
-            className="pa-matrix"
-            style={{ "--pa-arm-count": ordered.length }}
-            role="region"
-            tabIndex={0}
-            aria-label="Metrics by variant"
-          >
-            <Table aria-label="Metrics by variant">
-              <TableHeader>
-                <TableRow>
-                  <TableHead>Metric</TableHead>
-                  {ordered.map((v, i) => (
-                    <TableHead key={v.id}>
-                      <strong>{v.label}</strong>
-                      <small>{i ? "vs. " + baseline.label : "Baseline"}</small>
-                    </TableHead>
-                  ))}
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {shown.map((m) => (
-                  <TableRow key={m.id}>
-                    <th scope="row">
-                      <strong>{m.label}</strong>
-                      {m.basis && <small>{m.basis}</small>}
-                      {m.agg === "avg" && <small>Daily average</small>}
-                    </th>
-                    {ordered.map((v, i) => {
-                      const cell = m.values[v.id];
-                      const difference = i
-                        ? cellChange(cell, m.values[baseline.id], m.format)
-                        : "";
-                      return (
-                        <TableCell key={v.id}>
-                          <strong>{display(cell?.value, m.format)}</strong>
-                          {difference && (
-                            <span className="pa-difference">{difference}</span>
-                          )}
-                          {!Number.isFinite(cell?.value) && (
-                            <small>
-                              {m.agg === "ratio" && cell?.days
-                                ? m.zeroBase
-                                : "No data"}
-                            </small>
-                          )}
-                          {m.basis && cell?.days > 0 && (
-                            <small>
-                              {numbers.format(cell.numerator)} /{" "}
-                              {numbers.format(cell.denominator)}
-                            </small>
-                          )}
-                          {cell?.days > 0 && cell.days < expectedDays && (
-                            <small>
-                              {cell.days} of {expectedDays} days
-                            </small>
-                          )}
-                        </TableCell>
-                      );
-                    })}
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          </div>
-          <p className="pa-footnote">
-            {visible.length === 1
-              ? "Select another variant to compare."
-              : "Changes compare matching reporting days."}
-            {visible.length > 1 &&
-              shown.some((m) => m.format === "percent") &&
-              " Rate differences use percentage points (pp)."}
-          </p>
-        </>
-      ) : (
-        <div className="pa-blank" role="status">
-          <GitCompareArrows />
-          <h3>
-            {data.excludedBeforeStart && !expectedDays
-              ? "This period predates the split test"
-              : "No comparison data for these metrics"}
-          </h3>
-        </div>
-      )}
-    </section>
-  );
-}
-
 export default function Analysis({
   metrics = [],
   rows = [],
@@ -1121,7 +787,7 @@ export default function Analysis({
             {trends}
           </TabsContent>
           <TabsContent forceMount value="variants">
-            <Variants data={compareData} />
+            <VariantComparison data={compareData} />
           </TabsContent>
         </Tabs>
       ) : (

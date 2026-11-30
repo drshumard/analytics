@@ -53,9 +53,9 @@
     0 3px 8px rgba(22, 29, 41, 0.06), 0 16px 44px rgba(22, 29, 41, 0.13);
   --ds-shadow-dialog:
     0 4px 12px rgba(22, 29, 41, 0.07), 0 24px 80px rgba(22, 29, 41, 0.17);
-  --ds-radius-small: 6px;
-  --ds-radius: 8px;
-  --ds-radius-large: 12px;
+  --ds-radius-small: 0.375rem;
+  --ds-radius: 0.5rem;
+  --ds-radius-large: 0.75rem;
 }
 .md-table-wrap {
   -webkit-overflow-scrolling: touch;
@@ -78,8 +78,8 @@
   position: sticky;
   left: 0;
   z-index: 1;
-  min-width: 160px;
-  max-width: 280px;
+  min-width: 10rem;
+  max-width: 17.5rem;
   white-space: normal;
   overflow-wrap: anywhere;
   background: var(--ds-background-100);
@@ -103,8 +103,8 @@
   color: var(--ds-gray-600);
 }
 .auth-notice {
-  font-size: 14px;
-  margin: 8px 0;
+  font-size: max(12px, 0.875rem);
+  margin: 0.5rem 0;
 }
 .auth-error {
   color: #b42318;

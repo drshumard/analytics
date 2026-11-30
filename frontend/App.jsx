@@ -64,18 +64,22 @@ const getActiveFunnel = () => {
 const setActiveFunnelLS = (f) => {
   try { localStorage.setItem(FUNNEL_LS_KEY, f); } catch {}
 };
-const readChatUiState = (key) => {
+const readChatUiState = (...keys) => {
   try {
-    const parsed = JSON.parse(localStorage.getItem(key) || "{}");
-    return {
-      activeId: typeof parsed.activeId === "string" ? parsed.activeId : null,
-      draft: typeof parsed.draft === "string" ? parsed.draft : "",
-    };
-  } catch { return { activeId: null, draft: "" }; }
+    const saved = keys.map(key => localStorage.getItem(key)).find(value => value !== null);
+    const parsed = JSON.parse(saved || "{}");
+    const activeId = typeof parsed.activeId === "string" ? parsed.activeId : null;
+    const drafts = Object.fromEntries(Object.entries(parsed.drafts || {}).filter(([, value]) => typeof value === "string" && value));
+    if (!parsed.drafts && typeof parsed.draft === "string" && parsed.draft) {
+      drafts[activeId || "new"] = parsed.draft;
+    }
+    return { activeId, drafts };
+  } catch { return { activeId: null, drafts: {} }; }
 };
 
-const getAuthHeaders = async (funnel = getActiveFunnel()) => {
+const getAuthHeaders = async (funnel = getActiveFunnel(), expectedUserId) => {
   const { data: { session } } = await supabase.auth.getSession();
+  if (expectedUserId && session?.user?.id !== expectedUserId) throw new Error("The chat session has changed.");
   const headers = { "Content-Type": "application/json", "X-Funnel": funnel };
   if (session?.access_token) headers["Authorization"] = `Bearer ${session.access_token}`;
   return headers;
@@ -201,14 +205,14 @@ const api = {
     if (!res.ok) throw new Error(`Failed to fetch events: ${res.status}`);
     return res.json();
   },
-  async chat(messages, funnel) {
-    const headers = await getAuthHeaders(funnel);
+  async chat(messages, funnel, userId) {
+    const headers = await getAuthHeaders(funnel, userId);
     const res = await fetch(`${API_BASE}/api/insights/chat`, { method: "POST", headers, body: JSON.stringify({ messages }) });
     if (!res.ok) { const e = await res.json().catch(() => ({})); throw new Error(e.error || `Chat failed: ${res.status}`); }
     return res.json();
   },
-  async workerChat(messages, funnel) {
-    const headers = await getAuthHeaders(funnel);
+  async workerChat(messages, funnel, userId) {
+    const headers = await getAuthHeaders(funnel, userId);
     const res = await fetch(`${API_BASE}/api/worker/chat`, { method: "POST", headers, body: JSON.stringify({ messages }) });
     if (!res.ok) { const e = await res.json().catch(() => ({})); throw new Error(e.error || `Worker chat failed: ${res.status}`); }
     return res.json();
@@ -288,20 +292,20 @@ const api = {
     if (!res.ok) throw new Error(body.error || `Failed: ${res.status}`);
     return body;
   },
-  async getConversations(funnel) {
-    const headers = await getAuthHeaders(funnel);
+  async getConversations(funnel, userId) {
+    const headers = await getAuthHeaders(funnel, userId);
     const res = await fetch(`${API_BASE}/api/insights/conversations`, { headers });
     if (!res.ok) throw new Error(`Failed to fetch conversations: ${res.status}`);
     return res.json();
   },
-  async saveConversation(id, title, messages, funnel) {
-    const headers = await getAuthHeaders(funnel);
+  async saveConversation(id, title, messages, funnel, userId) {
+    const headers = await getAuthHeaders(funnel, userId);
     const res = await fetch(`${API_BASE}/api/insights/conversations/${id}`, { method: "PUT", headers, body: JSON.stringify({ title, messages }) });
     if (!res.ok) throw new Error(`Failed to save conversation: ${res.status}`);
     return res.json();
   },
-  async deleteConversation(id, funnel) {
-    const headers = await getAuthHeaders(funnel);
+  async deleteConversation(id, funnel, userId) {
+    const headers = await getAuthHeaders(funnel, userId);
     const res = await fetch(`${API_BASE}/api/insights/conversations/${id}`, { method: "DELETE", headers });
     if (!res.ok) throw new Error(`Failed to delete conversation: ${res.status}`);
     return res.json();
@@ -527,7 +531,11 @@ function useIsMobile(bp = 768) {
 
 function initialPage() {
   const requested = new URLSearchParams(location.search).get("view");
+  if (requested === "insights") return "chat";
   return pageName(requested) && !["entry", "custom"].includes(requested) ? requested : "dash";
+}
+function initialBriefMode() {
+  return new URLSearchParams(location.search).get("compare") === "variants" ? "variants" : "overview";
 }
 function initialDay() {
   const iso = new URLSearchParams(location.search).get("day");
@@ -543,6 +551,7 @@ export default function App() {
   const mainRef = useRef(null);
   const quickChatTriggerRef = useRef(null);
   const [selectedDay, setSelectedDay] = useState(initialDay);
+  const [briefMode, setBriefMode] = useState(initialBriefMode);
   const [leadingMetric, setLeadingMetric] = useState(null);
   const [analysisMetricKey, setAnalysisMetricKey] = useState(null);
   const archivePosition = useRef({});
@@ -896,6 +905,7 @@ export default function App() {
     applyFunnelColumns(FUNNEL_META[f]);
     setActiveFunnelLS(f);
     setActiveFunnelState(f);
+    setBriefMode("overview");
     setSelectedDay(null);
     setLeadingMetric(null);
     setAnalysisMetricKey(null);
@@ -1202,10 +1212,12 @@ export default function App() {
 
   const showingComparison = view === "analysis" && comparingVariants;
   const showingTrends = view === "analysis" && !comparingVariants;
-  const comparisonData = useMemo(() => showingComparison ? buildVariantComparison({
-    rows: metrics, period: reportPeriod, selectedDates, testStart: abTestStart,
-    cards: summaryCards, baseMetrics: summaryMetricOptions(), customs, evaluateCustoms: evalAllCustoms,
-  }) : null, [showingComparison, activeFunnel, metrics, reportPeriod.start, reportPeriod.end, selectedDates, abTestStart, summaryCards, customs]);
+  const comparePeriod = useCallback((period, selectedDates = []) => buildVariantComparison({
+    rows: metrics, period, selectedDates, testStart: abTestStart, cards: summaryCards,
+    baseMetrics: summaryMetricOptions(), customs, evaluateCustoms: evalAllCustoms,
+  }), [activeFunnel, metrics, abTestStart, summaryCards, customs]);
+  const comparisonData = useMemo(() => showingComparison ? comparePeriod(reportPeriod, selectedDates) : null,
+    [showingComparison, comparePeriod, reportPeriod.start, reportPeriod.end, reportPeriod.today, selectedDates]);
   const dayPairs = showingTrends ? reportingDays(viewMetrics, selectedDates, reportPeriod) : [];
   const effectiveRows = dayPairs.filter(d => d.row).map(d => d.row).reverse();
 
@@ -1280,7 +1292,7 @@ export default function App() {
   };
 
   useEffect(() => {
-    const restore = () => { setView(initialPage()); setSelectedDay(initialDay()); setLeadingMetric(null); };
+    const restore = () => { setView(initialPage()); setSelectedDay(initialDay()); setBriefMode(initialBriefMode()); setLeadingMetric(null); };
     window.addEventListener("popstate", restore);
     return () => window.removeEventListener("popstate", restore);
   }, []);
@@ -1288,15 +1300,21 @@ export default function App() {
     if (!session || recoveryMode || authLoading) return;
     const url = new URL(location.href);
     const requested = pageName(view) ? view : "dash";
+    const legacyChatLink = requested === "chat" && url.searchParams.get("view") === "insights";
     if (requested === "dash") url.searchParams.delete("view");
     else url.searchParams.set("view", requested);
+    if (view === "dash" && splitOn && briefMode === "variants") url.searchParams.set("compare", "variants");
+    else url.searchParams.delete("compare");
     if (selectedDay && view === "dash") {
       const [m,d,y] = selectedDay.split("/");
       url.searchParams.set("day", y + "-" + m + "-" + d);
     } else url.searchParams.delete("day");
-    if (url.href !== location.href) history.pushState(null, "", url);
+    if (url.href !== location.href) {
+      if (legacyChatLink) history.replaceState(null, "", url);
+      else history.pushState(null, "", url);
+    }
     document.title = (pageName(view) || "Performance") + " · Shumard Analytics";
-  }, [view, selectedDay, session, authLoading, recoveryMode]);
+  }, [view, selectedDay, briefMode, splitOn, session, authLoading, recoveryMode]);
   if (authLoading || (session && loading && !recoveryMode)) return <FullScreenLoading label="Loading workspace…" />;
   if (!session || recoveryMode) return <>
     <Access recovery={!!session && recoveryMode} invite={LANDED_FROM_INVITE}
@@ -1353,6 +1371,7 @@ export default function App() {
   ];
 
   const openDay = (date, metric = null) => {
+    setBriefMode("overview");
     setSelectedDay(date);
     setLeadingMetric(metric);
     navigateTo("dash");
@@ -1386,9 +1405,9 @@ export default function App() {
   const dayColumns = orderedCols.filter(c => c.type !== "base" || c.key !== "purchases");
   return <><Workspace mainRef={mainRef} view={view} onNavigate={navigateTo} options={workspaceOptions}
       funnel={activeFunnel} onFunnel={switchFunnel} isAdmin={isAdmin} account={session.user.email || "Account"}
-      actions={accountActions} onQuick={event => {quickChatTriggerRef.current=event.currentTarget;setQuickInsightsOpen(true);}} onRefresh={refreshWebhook}>
+      actions={accountActions} quickOpen={quickInsightsOpen} onQuick={event => {quickChatTriggerRef.current=event.currentTarget;setQuickInsightsOpen(true);}} onRefresh={refreshWebhook}>
     {dataError && ["dash","records","analysis"].includes(view) && <div role="alert" className="v4-load-error">Daily metrics could not be refreshed. <button onClick={() => loadData()}>Try again</button></div>}
-    {view === "dash" && <Daybook key={activeFunnel} rows={viewMetrics} today={today} columns={dayColumns} getValues={recordValues}
+    {view === "dash" && <Daybook key={activeFunnel} rows={viewMetrics} today={today} mode={briefMode} onMode={setBriefMode} comparePeriod={splitOn ? comparePeriod : null} columns={dayColumns} getValues={recordValues}
       events={FUNNEL_META[activeFunnel]?.events ?? FUNNEL_EVENTS} activeFunnel={activeFunnel} selectedDay={selectedDay} onSelectDay={date => { setSelectedDay(date); setLeadingMetric(null); }} initialMetricKey={leadingMetric?.key} leadingMetric={leadingMetric}
       onOpenRecords={() => navigateTo("records")} onOpenAnalysis={analyzeTrend} onEditDay={editDay} isAdmin={isAdmin} variantControl={variantControl} />}
     {view === "records" && <Records archivePosition={archivePosition} rows={tableRows} today={today} columns={visibleMetricColumns} getValues={recordValues}
@@ -1413,15 +1432,17 @@ export default function App() {
       pages={salesPages} onConfigure={isAdmin ? () => setSalesEditorOpen(true) : null} onOpen={openCrmContact} sourceLabel={crmSourceLabel}
       relativeTime={crmRelTime} loading={crmLoading} error={crmError} onRetry={() => setCrmRevision(v => v+1)} />}
     {view === "emailreport" && <EmailReport report={emailReport} loading={emailReportLoading} error={emailReportError} onRefresh={() => setEmailReportRevision(v => v+1)} onOpen={openEmailDrill} />}
-        {view === "insights" && <InsightsChat key={`${session?.user?.id || "user"}:${activeFunnel}:insights`} flash={flash} isMobile={isMobile} activeFunnel={activeFunnel} userId={session?.user?.id} />}
-        {view === "worker" && isAdmin && <InsightsChat key={`${session?.user?.id || "user"}:${activeFunnel}:worker`} flash={flash} isMobile={isMobile} activeFunnel={activeFunnel} userId={session?.user?.id} mode="worker" />}
+    <AnalystChat key={session.user.id + ":" + activeFunnel} flash={flash} activeFunnel={activeFunnel}
+      userId={session.user.id} fullPage={view === "chat"} quickOpen={quickInsightsOpen}
+      onExpand={() => navigateTo("chat")} onClose={() => setQuickInsightsOpen(false)}
+      onCloseAutoFocus={event => {
+        event.preventDefault();
+        const trigger = quickChatTriggerRef.current;
+        (trigger?.isConnected && !trigger.hidden ? trigger : mainRef.current)?.focus({ preventScroll: true });
+      }} />
+    {view === "worker" && isAdmin && <InsightsChat key={session.user.id + ":" + activeFunnel + ":worker"} flash={flash} activeFunnel={activeFunnel} userId={session.user.id} mode="worker" />}
         {view === "query" && isAdmin && <NewQuery key={activeFunnel} flash={flash} getAuthHeaders={getAuthHeaders} eventTypes={eventTypes} activeFunnel={activeFunnel} />}
     </Workspace>
-    <Sheet open={quickInsightsOpen} onOpenChange={setQuickInsightsOpen}><SheetContent className="v4-quick-sheet" showCloseButton={false} aria-describedby={undefined}
-      onCloseAutoFocus={event => {event.preventDefault();quickChatTriggerRef.current?.focus();}}>
-      <SheetTitle className="sr-only">Quick insights</SheetTitle>
-      <InsightsChat key={session.user.id + ":" + activeFunnel} flash={flash} activeFunnel={activeFunnel} userId={session.user.id} compact active={quickInsightsOpen} isMobile={isMobile} onClose={() => setQuickInsightsOpen(false)} />
-    </SheetContent></Sheet>
       {resetLinkOpen && <ResetLinkModal funnel={activeFunnel} onCancel={() => setResetLinkOpen(false)} />}
       {accessOpen && <FunnelAccessModal funnel={activeFunnel} onCancel={() => setAccessOpen(false)} />}
       {newFunnelOpen && <NewFunnelModal funnel={activeFunnel} onCancel={() => setNewFunnelOpen(false)} onCreated={() => { if (session?.access_token) fetchRole(session.access_token); }} />}
@@ -2647,25 +2668,58 @@ function EmailDrillModal({ drill, loading, onClose, onOpenContact }) {
   );
 }
 
-function InsightsChat({ flash, isMobile, activeFunnel, userId, mode = "insights", compact = false, active = true, onClose }) {
+function AnalystChat({ fullPage, quickOpen, ...props }) {
+  const visible = fullPage || quickOpen;
+  const [started, setStarted] = useState(visible);
+  useEffect(() => { if (visible) setStarted(true); }, [visible]);
+  if (!started && !visible) return null;
+  return <InsightsChat {...props} compact={!fullPage} active={visible} />;
+}
+
+const emptyMessages = [];
+
+function InsightsChat({ flash, activeFunnel, userId, mode = "insights", compact = false, active = true, onClose, onExpand, onCloseAutoFocus }) {
   // mode="worker" turns this into the admin-only AI Worker: same shell, but it
   // talks to /api/worker/chat (write tools) and keeps its own history slice —
   // both modes share the conversations table, namespaced by id prefix.
   const isWorker = mode === "worker";
   const idPrefix = isWorker ? "work-" : "chat-";
   const brandLabel = isWorker ? "Worker AI" : "Funnel AI";
-  // Popup presentation state is intentionally separate from the full AI page:
-  // a first-time popup must open blank, while its own last chat and draft persist.
-  const chatUiStorageKey = `shumard-chat-ui:v1:${userId || "user"}:${activeFunnel}:${mode}${compact ? ":popup" : ""}`;
+  const legacyKey = `shumard-chat-ui:v1:${userId}:${activeFunnel}:${mode}`;
+  const chatUiStorageKey = isWorker ? legacyKey : `shumard-chat-ui:v2:${userId}:${activeFunnel}:chat`;
   const initialChatUiRef = useRef(null);
-  if (initialChatUiRef.current === null) initialChatUiRef.current = readChatUiState(chatUiStorageKey);
+  if (initialChatUiRef.current === null) {
+    const popupKey = legacyKey + ":popup";
+    const saved = isWorker
+      ? readChatUiState(legacyKey)
+      : readChatUiState(chatUiStorageKey, compact ? popupKey : legacyKey, compact ? legacyKey : popupKey);
+    if (saved.activeId && isWorker !== saved.activeId.startsWith("work-")) saved.activeId = null;
+    initialChatUiRef.current = saved;
+  }
   const [history, setHistory] = useState([]);
   const [activeId, setActiveId] = useState(() => initialChatUiRef.current.activeId);
-  const [chatMsgs, setChatMsgs] = useState([]);
-  const [chatInput, setChatInput] = useState(() => initialChatUiRef.current.draft);
+  const [thread, setThread] = useState(null);
+  const [readAttempt, setReadAttempt] = useState(0);
+  const chatMsgs = activeId && thread?.id === activeId ? thread.messages ?? emptyMessages : emptyMessages;
+  const threadPending = Boolean(activeId && thread?.id !== activeId);
+  const threadError = Boolean(activeId && thread?.id === activeId && thread.failed);
+  const [drafts, setDrafts] = useState(() => initialChatUiRef.current.drafts);
+  const chatInput = drafts[activeId || "new"] || "";
+  function writeDraft(id, text) {
+    setDrafts(previous => {
+      const key = id || "new";
+      if ((previous[key] || "") === text) return previous;
+      const next = { ...previous };
+      if (text) next[key] = text;
+      else delete next[key];
+      return next;
+    });
+  }
+  const setChatInput = text => writeDraft(activeId, text);
   const [chatLoading, setChatLoading] = useState(false);
   const [historyLoading, setHistoryLoading] = useState(true);
-  const [historyLoadedSuccessfully, setHistoryLoadedSuccessfully] = useState(false);
+  const [historyError, setHistoryError] = useState(false);
+  const historyRequest = useRef(0);
   const chatEndRef = useRef(null);
   // Cache of full conversation messages, keyed by id and stamped with the
   // server's updated_at so we can detect remote edits (other tabs/devices).
@@ -2678,8 +2732,8 @@ function InsightsChat({ flash, isMobile, activeFunnel, userId, mode = "insights"
   activeIdRef.current = activeId;
 
   useEffect(() => {
-    try { localStorage.setItem(chatUiStorageKey, JSON.stringify({ activeId, draft: chatInput })); } catch {}
-  }, [activeId, chatInput, chatUiStorageKey]);
+    try { localStorage.setItem(chatUiStorageKey, JSON.stringify({ activeId, drafts })); } catch {}
+  }, [activeId, drafts, chatUiStorageKey]);
 
   // Auto-grow the composer with its content (ChatGPT-style); snaps back when
   // cleared after send. Capped so long drafts scroll instead of eating the page.
@@ -2688,69 +2742,73 @@ function InsightsChat({ flash, isMobile, activeFunnel, userId, mode = "insights"
     if (!el) return;
     el.style.height = "auto";
     el.style.height = Math.min(el.scrollHeight, 220) + "px";
-  }, [chatInput]);
+  }, [chatInput, compact, active]);
 
   const loadHistory = useCallback(async () => {
+    const request = ++historyRequest.current;
+    setHistoryError(false);
+    setHistoryLoading(true);
     try {
-      const { data } = await api.getConversations(activeFunnel);
-      setHistory((data || []).filter(c => isWorker === String(c.id).startsWith("work-") && !deletedChatIdsRef.current.has(c.id)));
-      setHistoryLoadedSuccessfully(true);
-    } catch (e) {
-      console.error('Failed to load conversations:', e.message);
+      const { data } = await api.getConversations(activeFunnel, userId);
+      if (request === historyRequest.current) {
+        setHistory((data || []).filter(c => isWorker === String(c.id).startsWith("work-") && !deletedChatIdsRef.current.has(c.id)));
+      }
+    } catch {
+      if (request === historyRequest.current) setHistoryError(true);
     } finally {
-      setHistoryLoading(false);
+      if (request === historyRequest.current) setHistoryLoading(false);
     }
-  }, [isWorker, activeFunnel]);
+  }, [isWorker, activeFunnel, userId]);
 
   // Load conversation list from Supabase on mount
   useEffect(() => { loadHistory(); }, [loadHistory]);
 
-  // Validate popup-local restoration without auto-opening an unrelated chat
-  // from the full AI page or from the server history list.
+  // A saved thread can have been deleted on another device.
   useEffect(() => {
-    if (!compact || historyLoading || !historyLoadedSuccessfully || !activeIdRef.current) return;
+    if (historyLoading || historyError || !activeIdRef.current) return;
     const hasSavedChat = history.some(chat => chat.id === activeIdRef.current);
     const hasOptimisticChat = Boolean(msgsCache.current[activeIdRef.current]);
     if (!hasSavedChat && !hasOptimisticChat) {
       activeIdRef.current = null;
       setActiveId(null);
     }
-  }, [compact, history, historyLoadedSuccessfully, historyLoading]);
+  }, [history, historyError, historyLoading]);
 
   // Refresh history when the tab regains focus — picks up edits made in
   // other tabs/devices so msgsCache (keyed by updated_at) can invalidate.
   useEffect(() => {
-    const onFocus = () => { loadHistory(); };
+    const onFocus = () => { if (active) loadHistory(); };
     window.addEventListener('focus', onFocus);
     return () => window.removeEventListener('focus', onFocus);
-  }, [loadHistory]);
+  }, [loadHistory, active]);
 
-  // When selecting a chat, fetch full messages if cache is missing or stale
+  const activeUpdatedAt = history.find(item => item.id === activeId)?.updated_at;
   useEffect(() => {
-    if (!activeId) { setChatMsgs([]); return; }
-    let cancelled = false;
-    const requestedId = activeId;
-    const remote = history.find(c => c.id === activeId);
+    if (!activeId) { setThread(null); return; }
     const cached = msgsCache.current[activeId];
-    if (cached && (!remote || cached.updatedAt === remote.updated_at)) {
-      setChatMsgs(cached.msgs);
-      return () => { cancelled = true; };
+    if (cached && (!activeUpdatedAt || cached.updatedAt === activeUpdatedAt)) {
+      setThread({ id: activeId, messages: cached.msgs });
+      return;
     }
-    // Cache miss or stale (remote updated_at moved). Fetch and re-stamp.
-    (async () => {
+    let cancelled = false;
+    setThread(null);
+    async function loadThread() {
       try {
-        const headers = await getAuthHeaders(activeFunnel);
-        const res = await fetch(`${API_BASE}/api/insights/conversations/${requestedId}`, { headers });
-        if (res.ok) {
-          const body = await res.json();
-          const msgs = body.data?.messages || [];
-          msgsCache.current[requestedId] = { msgs, updatedAt: body.data?.updated_at || remote?.updated_at };
-          if (!cancelled && activeIdRef.current === requestedId) setChatMsgs(msgs);
-        }
-      } catch { /* fallback: empty */ }
-    })();
+        const headers = await getAuthHeaders(activeFunnel, userId);
+        const response = await fetch(`${API_BASE}/api/insights/conversations/${encodeURIComponent(activeId)}`, { headers });
+        if (!response.ok) throw new Error("Failed to load conversation");
+        const { data } = await response.json();
+        if (!Array.isArray(data?.messages)) throw new Error("Missing conversation messages");
+        if (cancelled || activeIdRef.current !== activeId) return;
+        msgsCache.current[activeId] = { msgs: data.messages, updatedAt: data.updated_at || activeUpdatedAt };
+        setThread({ id: activeId, messages: data.messages });
+      } catch {
+        if (!cancelled && activeIdRef.current === activeId) setThread({ id: activeId, failed: true });
+      }
+    }
+    loadThread();
     return () => { cancelled = true; };
-  }, [activeId, history]);
+  }, [activeId, activeUpdatedAt, activeFunnel, userId, readAttempt]);
 
   // Auto-scroll
   useEffect(() => { chatEndRef.current?.scrollIntoView({ behavior: "smooth" }); }, [chatMsgs, chatLoading]);
@@ -2774,7 +2832,7 @@ function InsightsChat({ flash, isMobile, activeFunnel, userId, mode = "insights"
     const previousSave = saveQueuesRef.current[id] || Promise.resolve();
     saveQueuesRef.current[id] = previousSave
       .catch(() => {})
-      .then(() => deletedChatIdsRef.current.has(id) ? undefined : api.saveConversation(id, title, msgs, activeFunnel))
+      .then(() => deletedChatIdsRef.current.has(id) ? undefined : api.saveConversation(id, title, msgs, activeFunnel, userId))
       .catch(e => console.error('Save chat error:', e.message));
   };
 
@@ -2782,8 +2840,8 @@ function InsightsChat({ flash, isMobile, activeFunnel, userId, mode = "insights"
     if (chatLoading) return;
     activeIdRef.current = null;
     setActiveId(null);
-    setChatMsgs([]);
-    setChatInput("");
+    setThread(null);
+    writeDraft(null, "");
     requestAnimationFrame(() => requestAnimationFrame(() => inputRef.current?.focus()));
   };
 
@@ -2791,11 +2849,12 @@ function InsightsChat({ flash, isMobile, activeFunnel, userId, mode = "insights"
     deletedChatIdsRef.current.add(id);
     setHistory(prev => prev.filter(c => c.id !== id));
     delete msgsCache.current[id];
-    if (activeId === id) { activeIdRef.current = null; setActiveId(null); setChatMsgs([]); }
+    writeDraft(id, "");
+    if (activeId === id) { activeIdRef.current = null; setActiveId(null); setThread(null); }
     const previousSave = saveQueuesRef.current[id] || Promise.resolve();
     saveQueuesRef.current[id] = previousSave
       .catch(() => {})
-      .then(() => api.deleteConversation(id, activeFunnel))
+      .then(() => api.deleteConversation(id, activeFunnel, userId))
       .catch(e => {
         deletedChatIdsRef.current.delete(id);
         loadHistory();
@@ -2813,29 +2872,29 @@ function InsightsChat({ flash, isMobile, activeFunnel, userId, mode = "insights"
 
   const sendMessage = async (text) => {
     const msg = text || chatInput.trim();
-    if (!msg || chatLoading) return;
+    if (!msg || chatLoading || threadPending || threadError) return;
 
     const chatId = activeId || `${idPrefix}${Date.now()}`;
     if (!activeId) { activeIdRef.current = chatId; setActiveId(chatId); }
 
     const newMsgs = [...chatMsgs, { role: "user", content: msg }];
-    setChatMsgs(newMsgs);
+    setThread({ id: chatId, messages: newMsgs });
     setChatInput("");
     setChatLoading(true);
     saveChat(chatId, newMsgs);
 
     try {
-      const { reply } = await (isWorker ? api.workerChat(newMsgs, activeFunnel) : api.chat(newMsgs, activeFunnel));
+      const { reply } = await (isWorker ? api.workerChat(newMsgs, activeFunnel, userId) : api.chat(newMsgs, activeFunnel, userId));
       const fullMsgs = [...newMsgs, { role: "assistant", content: reply }];
       if (deletedChatIdsRef.current.has(chatId)) return;
-      if (activeIdRef.current === chatId) setChatMsgs(fullMsgs);
+      if (activeIdRef.current === chatId) setThread({ id: chatId, messages: fullMsgs });
       saveChat(chatId, fullMsgs);
     } catch (e) {
       flash(e.message, "err");
       // Leave the failure in the thread — a toast alone reads as "no response".
       const errMsgs = [...newMsgs, { role: "assistant", content: `⚠️ ${e.message}` }];
       if (deletedChatIdsRef.current.has(chatId)) return;
-      if (activeIdRef.current === chatId) setChatMsgs(errMsgs);
+      if (activeIdRef.current === chatId) setThread({ id: chatId, messages: errMsgs });
       saveChat(chatId, errMsgs);
     } finally {
       setChatLoading(false);
@@ -2872,11 +2931,19 @@ function InsightsChat({ flash, isMobile, activeFunnel, userId, mode = "insights"
 
   const sourceLabel = activeFunnel ? (FUNNEL_META[activeFunnel]?.label || activeFunnel.charAt(0).toUpperCase() + activeFunnel.slice(1)) : "Select Source";
 
-  return <Suspense fallback={<FullScreenLoading label="Loading conversation…" />}><Conversation brandLabel={brandLabel} isWorker={isWorker} compact={compact} sourceLabel={sourceLabel} quickPrompts={quickPrompts}
-    history={history} historyLoading={historyLoading} activeId={activeId} openChat={id => { activeIdRef.current = id; setActiveId(id); }}
+  const conversation = <Suspense fallback={<FullScreenLoading label="Loading conversation…" />}><Conversation brandLabel={brandLabel} isWorker={isWorker} compact={compact} sourceLabel={sourceLabel} quickPrompts={quickPrompts}
+    history={history} historyLoading={historyLoading} historyError={historyError} retryHistory={loadHistory} activeId={activeId} openChat={id => { activeIdRef.current = id; setActiveId(id); }}
     deleteChat={deleteChat} newChat={newChat} shareChat={shareChat} chatMsgs={chatMsgs} chatLoading={chatLoading}
     chatInput={chatInput} setChatInput={setChatInput} sendMessage={sendMessage} inputRef={inputRef} chatEndRef={chatEndRef}
-    onClose={onClose} /></Suspense>;
+    threadPending={threadPending} threadError={threadError} retryThread={() => setReadAttempt(value => value + 1)}
+    onClose={onClose} onExpand={onExpand} /></Suspense>;
+  if (!compact) return conversation;
+  return <Sheet open={active} onOpenChange={open => { if (!open) onClose(); }}>
+    <SheetContent className="v4-quick-sheet" showCloseButton={false} aria-describedby={undefined} onCloseAutoFocus={onCloseAutoFocus}>
+      <SheetTitle className="sr-only">Quick insights</SheetTitle>
+      {conversation}
+    </SheetContent>
+  </Sheet>;
 }
 
 const S = {

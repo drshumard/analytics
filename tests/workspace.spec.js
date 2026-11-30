@@ -55,6 +55,10 @@ test("search and analyze selected records, then compare variants", async ({
   page,
 }) => {
   await page.goto("/?view=records");
+  await page.getByRole("searchbox").fill("today");
+  const todayRow = page.getByRole("table").getByRole("row").nth(1);
+  await expect(todayRow.getByRole("button", { name: /^Open / })).toBeVisible();
+  await expect(todayRow).not.toContainText(/today so far/i);
   await page.getByRole("searchbox").fill("Monday");
   const checks = page.getByRole("checkbox");
   await expect(checks.nth(1)).toBeVisible();
@@ -109,8 +113,8 @@ test("viewer navigation, workspace switches and recovery entry points", async ({
   await expect(page.getByRole("dialog")).toHaveCount(0);
 });
 
-const primaryPages = ["Daily brief", "Daily records", "Period analysis"];
-const workspacePages = ["People", "Email report", "Activity", "AI insights"];
+const primaryPages = ["Daily brief", "Daily records", "Period analysis", "Chat"];
+const workspacePages = ["People", "Email report", "Activity"];
 const adminPages = ["Data explorer", "Metric settings", "AI worker"];
 
 for (const width of [320, 390, 768, 1024, 1280]) {
@@ -217,7 +221,7 @@ for (const width of [360, 1366]) {
       "events",
       "crm",
       "emailreport",
-      "insights",
+      "chat",
       "query",
       "worker",
       "custom-list",

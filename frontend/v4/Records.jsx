@@ -142,7 +142,7 @@ function DayCheckbox({ row, checked, onSelect }) {
   );
 }
 
-function DateTitle({ row, today, onOpenDay }) {
+function DateTitle({ row, onOpenDay }) {
   const day = dayTime(row.date);
   return (
     <button
@@ -152,12 +152,7 @@ function DateTitle({ row, today, onOpenDay }) {
       aria-label={`Open ${longDate.format(day)}`}
     >
       <span>{shortDate.format(day)}</span>
-      <small>
-        {weekday.format(day)}
-        {row.date === today && (
-          <span className="archive-partial"> · Today so far</span>
-        )}
-      </small>
+      <small>{weekday.format(day)}</small>
     </button>
   );
 }
@@ -455,7 +450,6 @@ export default function Records({
                           <TableCell className="archive-date-cell">
                             <DateTitle
                               row={row}
-                              today={today}
                               onOpenDay={onOpenDay}
                             />
                           </TableCell>
@@ -502,7 +496,6 @@ export default function Records({
                         />
                         <DateTitle
                           row={row}
-                          today={today}
                           onOpenDay={onOpenDay}
                         />
                         <RecordActions row={row} {...recordActions} />

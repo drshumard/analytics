@@ -8,6 +8,9 @@ import {
   ChevronLeft,
   ChevronRight,
   CircleDollarSign,
+  GitCompareArrows,
+  LayoutGrid,
+  UserRoundCheck,
   Clock3,
   FileText,
   MousePointer2,
@@ -16,6 +19,8 @@ import {
   UsersRound,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import VariantComparison from "./VariantComparison";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Calendar } from "@/components/ui/calendar";
 import {
   Popover,
@@ -30,6 +35,12 @@ const dateFormat = (options) =>
 const longDate = dateFormat({
   weekday: "long",
   month: "long",
+  day: "numeric",
+  year: "numeric",
+});
+const phoneDate = dateFormat({
+  weekday: "short",
+  month: "short",
   day: "numeric",
   year: "numeric",
 });
@@ -97,7 +108,7 @@ function getHeadlineMetrics(events, columns) {
     definitions.push({
       key: next.column_name,
       label: next.display_label,
-      Icon: Activity,
+      Icon: /attend/i.test(next.column_name) ? UserRoundCheck : Activity,
     });
   definitions.push({
     key: "total_purchases",
@@ -123,30 +134,31 @@ function getHeadlineMetrics(events, columns) {
   return definitions;
 }
 
+function usePhoneLayout() {
+  const query = "(max-width: 735px)";
+  const [phone, setPhone] = useState(() => window.matchMedia(query).matches);
+  useEffect(() => {
+    const media = window.matchMedia(query);
+    const update = () => setPhone(media.matches);
+    update();
+    media.addEventListener("change", update);
+    return () => media.removeEventListener("change", update);
+  }, []);
+  return phone;
+}
+
 function DateNavigation({
   selected,
   todayTime,
   firstTime,
   onSelect,
   variantControl,
-  inProgress,
+  phone,
+  status,
 }) {
   const [calendarOpen, setCalendarOpen] = useState(false);
-  const [pageSize, setPageSize] = useState(() =>
-    window.innerWidth <= 380 ? 4 : window.innerWidth <= 560 ? 5 : 7,
-  );
-  useEffect(() => {
-    const compact = window.matchMedia("(max-width: 560px)");
-    const narrow = window.matchMedia("(max-width: 380px)");
-    const update = () =>
-      setPageSize(narrow.matches ? 4 : compact.matches ? 5 : 7);
-    compact.addEventListener("change", update);
-    narrow.addEventListener("change", update);
-    return () => {
-      compact.removeEventListener("change", update);
-      narrow.removeEventListener("change", update);
-    };
-  }, []);
+  const dateId = useId();
+  const pageSize = 7;
   // Page the strip backwards from today's business date.
   // Stepping a single day keeps the remaining targets stationary within the page.
   const pageEnd =
@@ -156,63 +168,90 @@ function DateNavigation({
     { length: pageSize },
     (_, i) => pageEnd - (pageSize - 1 - i) * DAY,
   );
+  const datePicker = (
+    <Popover open={calendarOpen} onOpenChange={setCalendarOpen}>
+      <PopoverTrigger asChild>
+        <Button
+          variant="outline"
+          className="db-jump"
+          aria-label="Jump to date"
+          aria-describedby={phone ? dateId : undefined}
+        >
+          <CalendarDays size={16} aria-hidden="true" />
+          {phone ? (
+            <span
+              className="db-jump-copy"
+              id={dateId}
+              aria-live="polite"
+              aria-atomic="true"
+            >
+              <time
+                dateTime={new Date(selected).toISOString().slice(0, 10)}
+                aria-current="date"
+                aria-label={longDate.format(selected)}
+              >
+                {phoneDate.format(selected)}
+              </time>
+              <span className="db-jump-meta">
+                {status}
+                <span>Pacific time</span>
+              </span>
+            </span>
+          ) : (
+            <span>Jump to date</span>
+          )}
+        </Button>
+      </PopoverTrigger>
+      <PopoverContent align="end" className="db-calendar-pop">
+        <Calendar
+          mode="single"
+          selected={localDate(selected)}
+          defaultMonth={localDate(selected)}
+          today={localDate(todayTime)}
+          startMonth={localDate(firstTime)}
+          endMonth={localDate(todayTime)}
+          disabled={{
+            before: localDate(firstTime),
+            after: localDate(todayTime),
+          }}
+          autoFocus
+          onSelect={(date) => {
+            if (date) {
+              onSelect(dayTime(date));
+              setCalendarOpen(false);
+            }
+          }}
+        />
+        <div className="db-calendar-foot">
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={() => {
+              onSelect(todayTime);
+              setCalendarOpen(false);
+            }}
+          >
+            Go to today
+          </Button>
+        </div>
+      </PopoverContent>
+    </Popover>
+  );
   return (
     <>
       <header className="db-mast">
         <div>
           <h1>Daily brief</h1>
-          <div className="db-dateline" aria-live="polite" aria-atomic="true">
-            <span>{longDate.format(selected)}</span>
-            <span className="db-zone">Pacific time</span>
-          </div>
+          {!phone && (
+            <div className="db-dateline" aria-live="polite" aria-atomic="true">
+              <span>{longDate.format(selected)}</span>
+              <span className="db-zone">Pacific time</span>
+            </div>
+          )}
         </div>
         <div className="db-mast-tools">
           {variantControl}
-          <Popover open={calendarOpen} onOpenChange={setCalendarOpen}>
-            <PopoverTrigger asChild>
-              <Button
-                variant="outline"
-                className="db-jump"
-                aria-label="Jump to date"
-              >
-                <CalendarDays size={16} aria-hidden="true" />
-                <span>Jump to date</span>
-              </Button>
-            </PopoverTrigger>
-            <PopoverContent align="end" className="db-calendar-pop">
-              <Calendar
-                mode="single"
-                selected={localDate(selected)}
-                defaultMonth={localDate(selected)}
-                today={localDate(todayTime)}
-                startMonth={localDate(firstTime)}
-                endMonth={localDate(todayTime)}
-                disabled={{
-                  before: localDate(firstTime),
-                  after: localDate(todayTime),
-                }}
-                autoFocus
-                onSelect={(date) => {
-                  if (date) {
-                    onSelect(dayTime(date));
-                    setCalendarOpen(false);
-                  }
-                }}
-              />
-              <div className="db-calendar-foot">
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  onClick={() => {
-                    onSelect(todayTime);
-                    setCalendarOpen(false);
-                  }}
-                >
-                  Go to today
-                </Button>
-              </div>
-            </PopoverContent>
-          </Popover>
+          {!phone && datePicker}
         </div>
       </header>
       <nav className="db-days" aria-label="Browse daily briefs">
@@ -225,29 +264,33 @@ function DateNavigation({
         >
           <ChevronLeft aria-hidden="true" />
         </Button>
-        <div className="db-day-list" style={{ "--db-page-size": pageSize }}>
-          {days.map((time) => (
-            <button
-              className="db-date"
-              type="button"
-              key={time}
-              aria-label={longDate.format(time)}
-              aria-current={time === selected ? "date" : undefined}
-              disabled={time < firstTime}
-              onClick={() => onSelect(time)}
-            >
-              <span className="db-dow">{weekDay.format(time)}</span>
-              <span className="db-day-number">
-                {new Date(time).getUTCDate()}
-              </span>
-              {time === todayTime && (
-                <span className="db-today" aria-label="Today">
-                  Today
+        {phone ? (
+          datePicker
+        ) : (
+          <div className="db-day-list" style={{ "--db-page-size": pageSize }}>
+            {days.map((time) => (
+              <button
+                className="db-date"
+                type="button"
+                key={time}
+                aria-label={longDate.format(time)}
+                aria-current={time === selected ? "date" : undefined}
+                disabled={time < firstTime}
+                onClick={() => onSelect(time)}
+              >
+                <span className="db-dow">{weekDay.format(time)}</span>
+                <span className="db-day-number">
+                  {new Date(time).getUTCDate()}
                 </span>
-              )}
-            </button>
-          ))}
-        </div>
+                {time === todayTime && (
+                  <span className="db-today" aria-label="Today">
+                    Today
+                  </span>
+                )}
+              </button>
+            ))}
+          </div>
+        )}
         <Button
           variant="ghost"
           className="db-step"
@@ -258,15 +301,6 @@ function DateNavigation({
           <ChevronRight aria-hidden="true" />
         </Button>
       </nav>
-      <div className="db-sectionline">
-        <h2>Day at a glance</h2>
-        {inProgress && (
-          <span className="db-progress">
-            <span aria-hidden="true" />
-            Day in progress
-          </span>
-        )}
-      </div>
     </>
   );
 }
@@ -280,7 +314,7 @@ function MiniSeries({ values }) {
           key={i}
           data-missing={value === null || undefined}
           style={{
-            height: value == null ? 0 : Math.max(2, (value / max) * 22),
+            height: value == null ? 0 : `max(2px, ${(value / max) * 100}%)`,
           }}
         />
       ))}
@@ -632,7 +666,11 @@ export default function Daybook({
   onSelectDay,
   initialMetricKey,
   leadingMetric,
+  mode,
+  onMode,
+  comparePeriod,
 }) {
+  const phone = usePhoneLayout();
   const todayTime = dayTime(today);
   const firstTime = rows.length
     ? Math.min(todayTime, dayTime(rows.at(-1).date))
@@ -678,68 +716,119 @@ export default function Daybook({
       leadingLabel={leadDetail ? leadingMetric?.label : undefined}
     />
   );
+  const comparison = useMemo(
+    () =>
+      mode === "variants" && comparePeriod
+        ? comparePeriod({
+            start: selected,
+            end: selected,
+            length: 1,
+            today: todayTime,
+          })
+        : null,
+    [comparePeriod, mode, selected, todayTime],
+  );
+  const status = selected === todayTime && row && (
+    <span className="db-progress">
+      <span aria-hidden="true" />
+      Day in progress
+    </span>
+  );
+  const overview = row ? (
+    <>
+      <div
+        className="db-metrics"
+        style={{ "--db-metric-count": metrics.length }}
+        role="group"
+        aria-label="Daily metrics, select a metric to chart"
+      >
+        {metrics.map((item) => (
+          <HeadlineMetric
+            key={item.key}
+            metric={item}
+            row={row}
+            previousRow={records.get(selected - DAY)}
+            isToday={selected === todayTime}
+            active={metric.key === item.key}
+            onClick={() => setActiveMetric(item.key)}
+            series={history
+              .slice(-10)
+              .map((point) => numericValue(point.row, item.key))}
+          />
+        ))}
+      </div>
+      {leadDetail && dayDetail}
+      <div className="db-panels">
+        <EventVolume events={events} row={row} />
+        <DailyTrend
+          key={metric.key + selected}
+          metric={metric}
+          history={history}
+          selected={selected}
+          todayTime={todayTime}
+          onOpenAnalysis={onOpenAnalysis}
+        />
+      </div>
+      {!leadDetail && dayDetail}
+    </>
+  ) : (
+    <div className="db-empty" role="status">
+      <Clock3 aria-hidden="true" size={23} />
+      <h2>No report for {shortDate.format(selected)}</h2>
+      <p>
+        {rows.length
+          ? "Choose another date to see its daily metrics."
+          : "Daily records will appear here as data arrives."}
+      </p>
+      {rows.length > 0 && (
+        <Button variant="outline" onClick={() => onSelectDay(rows[0].date)}>
+          Latest reported day
+        </Button>
+      )}
+    </div>
+  );
   return (
     <article className="daybook">
       <DateNavigation
+        phone={phone}
+        status={status}
         selected={selected}
         todayTime={todayTime}
         firstTime={firstTime}
-        variantControl={variantControl}
-        inProgress={selected === todayTime && !!row}
+        variantControl={comparison ? null : variantControl}
         onSelect={(time) => onSelectDay(dayKey(time))}
       />
-      {row ? (
-        <>
-          <div
-            className="db-metrics"
-            style={{ "--db-metric-count": metrics.length }}
-            role="group"
-            aria-label="Daily metrics, select a metric to chart"
-          >
-            {metrics.map((item) => (
-              <HeadlineMetric
-                key={item.key}
-                metric={item}
-                row={row}
-                previousRow={records.get(selected - DAY)}
-                isToday={selected === todayTime}
-                active={metric.key === item.key}
-                onClick={() => setActiveMetric(item.key)}
-                series={history
-                  .slice(-10)
-                  .map((point) => numericValue(point.row, item.key))}
-              />
-            ))}
+      {comparePeriod ? (
+        <Tabs className="db-mode" value={mode} onValueChange={onMode}>
+          <div className="db-sectionline">
+            <TabsList aria-label="Daily brief view">
+              <TabsTrigger value="overview">
+                <LayoutGrid />
+                Day at a glance
+              </TabsTrigger>
+              <TabsTrigger value="variants">
+                <GitCompareArrows />
+                Compare variants
+              </TabsTrigger>
+            </TabsList>
+            {!phone && mode === "overview" && status}
           </div>
-          {leadDetail && dayDetail}
-          <div className="db-panels">
-            <EventVolume events={events} row={row} />
-            <DailyTrend
-              key={metric.key + selected}
-              metric={metric}
-              history={history}
-              selected={selected}
-              todayTime={todayTime}
-              onOpenAnalysis={onOpenAnalysis}
+          <TabsContent value="overview">{overview}</TabsContent>
+          <TabsContent value="variants" className="pa-analysis">
+            <VariantComparison
+              data={comparison}
+              dayLabel={shortDate.format(selected)}
             />
-          </div>
-          {!leadDetail && dayDetail}
-        </>
+          </TabsContent>
+        </Tabs>
       ) : (
-        <div className="db-empty" role="status">
-          <Clock3 aria-hidden="true" size={23} />
-          <h2>No report for {shortDate.format(selected)}</h2>
-          <p>
-            {rows.length
-              ? "Choose another date to see its daily metrics."
-              : "Daily records will appear here as data arrives."}
-          </p>
-          {rows.length > 0 && (
-            <Button variant="outline" onClick={() => onSelectDay(rows[0].date)}>
-              Latest reported day
-            </Button>
-          )}
-        </div>
+        <>
+          <div className="db-sectionline">
+            <h2>Day at a glance</h2>
+            {!phone && status}
+          </div>
+          {overview}
+        </>
       )}
     </article>
   );
