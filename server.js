@@ -15,6 +15,7 @@ import { fileURLToPath } from 'url';
 import { readFileSync } from 'fs';
 import cron from 'node-cron';
 import { syncFacebookSpend, fetchFacebookSpend, fetchFacebookInsights, writeSpendToSupabase, writeInsightsToSupabase } from './fb-sync.js';
+import { syncAdCatalog, syncAdDaily, attributeRegistrations, attributionFor, readAll } from './ad-reports.js';
 import 'dotenv/config';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -1784,9 +1785,9 @@ function buildVariantResolver(events, cutoffMs = null, aliasMap = null, emailPho
     };
 }
 
-// Returns: { 'YYYY-MM-DD': { event_type: { all, A, B, undetected } } }.
-// 'all' = A + B + undetected (each person resolves to exactly one bucket).
-function computeDedupFromEvents(events, cutoffMs = null, aliasMap = null, emailPhones = null, sourceMap = purchaseSourceMap('analytics')) {
+// Per-event dashboard bucket: ev → { d, eventKey, userKey, variant } or null (not
+// counted). Shared by the dashboard dedup and the ad report so both count alike.
+function makeEventBucketer(events, cutoffMs = null, aliasMap = null, emailPhones = null, sourceMap = purchaseSourceMap('analytics')) {
     const variantOf = buildVariantResolver(events, cutoffMs, aliasMap, emailPhones);
     // The A/B-test-start as an LA calendar date. Any event bucketed to a day BEFORE this
     // is a pre-test row and never shows a variant — even if the event itself was recorded
@@ -1795,9 +1796,7 @@ function computeDedupFromEvents(events, cutoffMs = null, aliasMap = null, emailP
     // precise event_time gate.
     const cutoffLADate = cutoffMs ? new Date(cutoffMs).toLocaleDateString('en-CA', { timeZone: 'America/Los_Angeles' }) : null;
 
-    // ── Pass 2: bucket events into (date, event_type, variant) sets ──
-    const sets = {}; // key: "YYYY-MM-DD|event_type|variant" → Set of user keys
-    for (const ev of events) {
+    return (ev) => {
         let d;
         if (ev.metadata?.webinar_datetime_utc) {
             const cleaned = ev.metadata.webinar_datetime_utc.replace(/(\d+)(st|nd|rd|th)/gi, '$1');
@@ -1816,16 +1815,31 @@ function computeDedupFromEvents(events, cutoffMs = null, aliasMap = null, emailP
         } else if (ev.event_type === 'stayeduntil') {
             const minute = Number(ev.metadata?.stayeduntil);
             eventKey = STAYED_DEDUP_MAP[minute];
-            if (!eventKey) continue; // skip events with invalid milestone
+            if (!eventKey) return null; // skip events with invalid milestone
         }
 
         let userKey = (ev.email || '').toLowerCase();
         if (aliasMap && userKey && aliasMap[userKey]) userKey = aliasMap[userKey]; // canonicalize linked identities
         userKey = userKey || ev.phone || (ev.name || '').toLowerCase();
-        if (!userKey) continue;
+        if (!userKey) return null;
 
         // Pre-test rows (bucket date before the cutoff's day) are never a variant.
         const variant = (cutoffLADate && d < cutoffLADate) ? 'undetected' : variantOf(ev);
+        return { d, eventKey, userKey, variant };
+    };
+}
+
+// Returns: { 'YYYY-MM-DD': { event_type: { all, A, B, undetected } } }.
+// 'all' = A + B + undetected (each person resolves to exactly one bucket).
+function computeDedupFromEvents(events, cutoffMs = null, aliasMap = null, emailPhones = null, sourceMap = purchaseSourceMap('analytics')) {
+    const bucketOf = makeEventBucketer(events, cutoffMs, aliasMap, emailPhones, sourceMap);
+
+    // ── Pass 2: bucket events into (date, event_type, variant) sets ──
+    const sets = {}; // key: "YYYY-MM-DD|event_type|variant" → Set of user keys
+    for (const ev of events) {
+        const b = bucketOf(ev);
+        if (!b) continue;
+        const { d, eventKey, userKey, variant } = b;
         const k = `${d}|${eventKey}|${variant}`;
         if (!sets[k]) sets[k] = new Set();
         sets[k].add(userKey);
@@ -3512,6 +3526,217 @@ app.get('/api/health', async (req, res) => {
 
 
 // =============================================================================
+// AD REPORTS (Reports tab) — people per campaign / ad set / ad, per variant
+// =============================================================================
+// Main funnel only: attribution needs visitor tracking (public schema). Each
+// registration is credited to the registrant's last Facebook ad click in the 7
+// days before it (reg_attribution, filled by attribute_registrations()). Other
+// events credit the ad of the person's latest registration at or before them.
+// People are counted exactly like the dashboard (makeEventBucketer), so a
+// range's rows — Unattributed included — add up to the dashboard's totals.
+const AD_REPORT_FUNNEL = 'analytics';
+const LA_DAY_MS = 86400000;
+const laMidnightUtc = (iso) => laRangeUtc(iso, null).gte;
+
+// Attribute the last 2 days' registrations (late tracking / stitching fills in).
+// Throttled so report views can call it for freshness.
+let _adSweepAt = 0;
+async function sweepRecentAttribution(force = false) {
+    if (!force && Date.now() - _adSweepAt < 2 * 60 * 1000) return;
+    _adSweepAt = Date.now();
+    const sb = clientFor(AD_REPORT_FUNNEL);
+    const from = new Date(Date.now() - 2 * LA_DAY_MS).toISOString();
+    const to = new Date(Date.now() + 60 * 60 * 1000).toISOString();
+    try { await attributeRegistrations(sb, from, to); }
+    catch (err) { console.warn('⚠️ ad attribution sweep failed:', err.message); }
+}
+
+const adReportCache = new Map(); // `${from}|${to}` → { at, body }
+
+async function buildAdReport(from, to) {
+    const funnel = AD_REPORT_FUNNEL;
+    const sb = clientFor(funnel);
+    const today = dateToISO(getLADate());
+    // 14-day lookback: people register ahead of their webinar day, and variant
+    // inheritance needs their registration.
+    const lookback = new Date(Date.parse(from + 'T12:00:00Z') - 14 * LA_DAY_MS).toISOString().slice(0, 10);
+    const [events, abCutoff, aliasMap, emailPhones] = await Promise.all([
+        fetchEventsForDateRange(funnel, lookback, to),
+        getAbTestStart(funnel), getCombinedAliases(funnel), getTrackingPhones(funnel),
+    ]);
+    const bucketOf = makeEventBucketer(events, abCutoff, aliasMap, emailPhones, purchaseSourceMap(funnel));
+
+    // Bucket every counted event in range; one ad per person-day-metric-variant.
+    const people = new Map(); // `${d}|${eventKey}|${variant}|${userKey}` → { ev, userKey, ... }
+    for (const ev of events) {
+        const b = bucketOf(ev);
+        if (!b || b.d < from || b.d > to) continue;
+        people.set(`${b.d}|${b.eventKey}|${b.variant}|${b.userKey}`, { ...b, t: Date.parse(ev.event_time) });
+    }
+
+    // Attribution history per canonical email.
+    const canon = (e) => { const k = (e || '').toLowerCase(); return aliasMap?.[k] || k; };
+    const emails = new Set();
+    for (const p of people.values()) if (p.userKey.includes('@')) emails.add(p.userKey);
+    for (const [alias, target] of Object.entries(aliasMap || {})) if (emails.has(target)) emails.add(alias);
+    const history = new Map();
+    for (const a of await attributionFor(sb, [...emails])) {
+        const k = canon(a.email);
+        if (!history.has(k)) history.set(k, []);
+        history.get(k).push({ ...a, t: Date.parse(a.t) });
+    }
+    for (const list of history.values()) list.sort((x, y) => x.t - y.t);
+
+    // rows: `${campaign}|${adset}|${ad}` → { campaign_id, adset_id, ad_id, counts: { variant: { eventKey: n } } }
+    const rows = new Map();
+    const unattributed = {}; // reason → { variant: { eventKey: n } }
+    const add = (bag, variant, eventKey) => {
+        bag[variant] ??= {};
+        bag[variant][eventKey] = (bag[variant][eventKey] || 0) + 1;
+    };
+    for (const p of people.values()) {
+        const list = history.get(p.userKey) || [];
+        let hit = null;
+        for (const a of list) { if (a.t <= p.t + 120000) hit = a; else break; }
+        const ok = hit && (hit.c || hit.s || hit.a);
+        if (!ok) {
+            const reason = !p.userKey.includes('@') ? 'no_email' : !hit ? 'no_registration' : hit.m;
+            add(unattributed[reason] ??= {}, p.variant, p.eventKey);
+            continue;
+        }
+        const key = `${hit.c || ''}|${hit.s || ''}|${hit.a || ''}`;
+        if (!rows.has(key)) rows.set(key, { campaign_id: hit.c, adset_id: hit.s, ad_id: hit.a, counts: {}, spend: 0, link_clicks: 0, impressions: 0 });
+        add(rows.get(key).counts, p.variant, p.eventKey);
+    }
+
+    // Which campaigns feed which variant. Spend only counts toward a variant on
+    // days >= since (before that the campaign fed other pages).
+    const { data: cv } = await sb.from('app_settings').select('value').eq('key', 'campaign_variants').maybeSingle();
+    const variantSince = cv?.value?.since || null;
+
+    // Meta spend per ad for the range, within the funnel's campaign scope.
+    const acct = fbAccountFor(funnel);
+    const scope = fbCampaignsFor(funnel);
+    const spendRows = acct ? await readAll(() => sb.from('fb_ad_daily')
+        .select('date, ad_id, adset_id, campaign_id, spend, link_clicks, impressions')
+        .eq('ad_account_id', acct).gte('date', from).lte('date', to).order('date').order('ad_id')) : [];
+    for (const s of spendRows) {
+        if (scope?.include && !scope.include.includes(s.campaign_id)) continue;
+        if (scope?.exclude && scope.exclude.includes(s.campaign_id)) continue;
+        const key = `${s.campaign_id || ''}|${s.adset_id || ''}|${s.ad_id || ''}`;
+        if (!rows.has(key)) rows.set(key, { campaign_id: s.campaign_id, adset_id: s.adset_id, ad_id: s.ad_id, counts: {}, spend: 0, link_clicks: 0, impressions: 0 });
+        const r = rows.get(key);
+        r.spend += Number(s.spend) || 0;
+        r.link_clicks += s.link_clicks || 0;
+        r.impressions += s.impressions || 0;
+        if (variantSince && s.date >= variantSince) {
+            r.mapped_spend = (r.mapped_spend || 0) + (Number(s.spend) || 0);
+            r.mapped_link_clicks = (r.mapped_link_clicks || 0) + (s.link_clicks || 0);
+        }
+    }
+    for (const r of rows.values()) {
+        r.spend = Math.round(r.spend * 100) / 100;
+        r.mapped_spend = Math.round((r.mapped_spend || 0) * 100) / 100;
+        r.mapped_link_clicks ||= 0;
+    }
+
+    // Names for everything we show.
+    const ids = new Set();
+    for (const r of rows.values()) for (const id of [r.campaign_id, r.adset_id, r.ad_id]) if (id) ids.add(id);
+    const names = {};
+    const idList = [...ids];
+    for (let i = 0; i < idList.length; i += 300) {
+        const { data, error } = await sb.from('fb_ad_catalog').select('id, level, name, status').in('id', idList.slice(i, i + 300));
+        if (error) throw new Error(error.message);
+        for (const c of data || []) names[c.id] = { name: c.name, status: c.status };
+    }
+
+    // Has Meta spend been pulled for each day in range? (so the UI can say so)
+    const spendDays = new Set(spendRows.map(s => s.date));
+    const expectedDays = Math.round((Date.parse(to) - Date.parse(from)) / LA_DAY_MS) + 1;
+
+    return {
+        from, to, today,
+        rows: [...rows.values()],
+        unattributed,
+        names,
+        campaign_variants: cv?.value || null,
+        spend_days: spendDays.size, expected_days: expectedDays,
+        purchase_columns: purchaseSubCols(funnel),
+        generated_at: new Date().toISOString(),
+    };
+}
+
+app.get('/api/reports/ads', dashboardLimiter, requireAuth, async (req, res) => {
+    if (req.funnel !== AD_REPORT_FUNNEL) return res.status(400).json({ error: 'Ad reports need visitor tracking, which only the main funnel has.' });
+    const { from, to } = req.query;
+    const isDate = (s) => typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s);
+    if (!isDate(from) || !isDate(to) || from > to) return res.status(400).json({ error: 'Send from and to as YYYY-MM-DD' });
+    if ((Date.parse(to) - Date.parse(from)) / LA_DAY_MS > 400) return res.status(400).json({ error: 'Pick a range of 400 days or less' });
+    try {
+        const today = dateToISO(getLADate());
+        const key = `${from}|${to}`;
+        const hit = adReportCache.get(key);
+        // Past ranges keep for an hour (late stitches/backfills); ranges with today, 60 s.
+        const ttl = to >= today ? 60 * 1000 : 60 * 60 * 1000;
+        if (hit && Date.now() - hit.at < ttl) return res.json(hit.body);
+        if (to >= laDayOffset(today, -2)) await sweepRecentAttribution();
+        const body = await buildAdReport(from, to);
+        adReportCache.set(key, { at: Date.now(), body });
+        if (adReportCache.size > 50) adReportCache.delete(adReportCache.keys().next().value);
+        res.json(body);
+    } catch (err) {
+        console.error('❌ GET /api/reports/ads error:', err.message);
+        res.status(500).json({ error: 'Could not build the ad report' });
+    }
+});
+
+// YYYY-MM-DD ± n days (calendar arithmetic, no timezone involved).
+function laDayOffset(iso, n) {
+    const d = new Date(iso + 'T12:00:00Z');
+    d.setUTCDate(d.getUTCDate() + n);
+    return d.toISOString().slice(0, 10);
+}
+
+// Admin backfill: catalog + per-ad spend + attribution for [since, until].
+// Runs in the background (Meta + SQL work can take minutes); returns at once.
+let adBackfillRunning = null;
+app.post('/api/admin/ad-reports/backfill', requireAuth, requireAdmin, async (req, res) => {
+    if (req.funnel !== AD_REPORT_FUNNEL) return res.status(400).json({ error: 'Main funnel only' });
+    const { since, until = dateToISO(getLADate()) } = req.body || {};
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(since || '') || !/^\d{4}-\d{2}-\d{2}$/.test(until) || since > until) {
+        return res.status(400).json({ error: 'Send { since: "YYYY-MM-DD", until?: "YYYY-MM-DD" }' });
+    }
+    if (adBackfillRunning) return res.status(409).json({ error: 'A backfill is already running', running: adBackfillRunning });
+    adBackfillRunning = { since, until, started: new Date().toISOString(), step: 'catalog' };
+    res.json({ started: adBackfillRunning });
+    const sb = clientFor(AD_REPORT_FUNNEL);
+    const acct = fbAccountFor(AD_REPORT_FUNNEL);
+    try {
+        if (acct) {
+            console.log('📚 ad catalog:', await syncAdCatalog(sb, acct));
+            for (let d = since; d <= until; d = laDayOffset(d, 14)) {
+                const end = laDayOffset(d, 13) < until ? laDayOffset(d, 13) : until;
+                adBackfillRunning.step = `spend ${d}`;
+                console.log(`💸 ad spend ${d}→${end}: ${await syncAdDaily(sb, acct, d, end)} rows`);
+            }
+        }
+        // Attribution one LA day at a time keeps each SQL statement small.
+        for (let d = since; d <= until; d = laDayOffset(d, 1)) {
+            adBackfillRunning.step = `attribution ${d}`;
+            await attributeRegistrations(sb, laMidnightUtc(d), laMidnightUtc(laDayOffset(d, 1)));
+        }
+        adReportCache.clear();
+        console.log(`✅ ad reports backfill ${since}→${until} done`);
+    } catch (err) {
+        console.error('❌ ad reports backfill failed:', err.message);
+    } finally {
+        adBackfillRunning = null;
+    }
+});
+app.get('/api/admin/ad-reports/backfill', requireAuth, requireAdmin, (req, res) => res.json({ running: adBackfillRunning }));
+
+// =============================================================================
 // FACEBOOK AD SPEND SYNC (every 30 minutes)
 // =============================================================================
 
@@ -3529,6 +3754,19 @@ if (scheduledJobsEnabled && process.env.FB_ACCESS_TOKEN) {
                 invalidateInsightsCache(funnel);
             } catch (err) {
                 console.error(`❌ FB sync cron failed [${funnel}]:`, err.message);
+            }
+        }
+        // Ad reports: catalog (new ads), today's per-ad spend, recent attribution.
+        const adAcct = fbAccountFor(AD_REPORT_FUNNEL);
+        if (adAcct) {
+            const sb = clientFor(AD_REPORT_FUNNEL);
+            const today = dateToISO(getLADate());
+            try {
+                await syncAdCatalog(sb, adAcct);
+                await syncAdDaily(sb, adAcct, today, today);
+                await sweepRecentAttribution(true);
+            } catch (err) {
+                console.error('❌ ad reports sync failed:', err.message);
             }
         }
     }, { timezone: 'America/Los_Angeles' });
@@ -3559,6 +3797,12 @@ if (scheduledJobsEnabled && process.env.FB_ACCESS_TOKEN) {
             } catch (err) {
                 console.error(`❌ Daily 4 AM ad-spend cron failed [${funnel}]:`, err.message);
             }
+        }
+        // Ad reports: yesterday's settled per-ad spend.
+        const adAcct = fbAccountFor(AD_REPORT_FUNNEL);
+        if (adAcct) {
+            try { await syncAdDaily(clientFor(AD_REPORT_FUNNEL), adAcct, yesterdayISO, yesterdayISO); }
+            catch (err) { console.error('❌ ad reports 4 AM spend failed:', err.message); }
         }
     }, { timezone: 'America/Los_Angeles' });
 

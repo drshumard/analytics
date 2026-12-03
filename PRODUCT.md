@@ -175,7 +175,9 @@ row where the split starts); spend-based summary cards are computed over the
 split days only and say so ("since Nov 25 · 3 of 30 days"); a variant with no
 split days (e.g. B) hides them. Backfill a day with
 Recalculate spend (`POST /api/refresh-date`). Main funnel: split runs from
-2026-11-24 (lookalike → A, `1 | 02/13` → C). 2026-11-23 carries a hand-set C
+2026-11-24 (lookalike → A, `1 | 02/13` → C; the new `12/01/26 - lookalike
+pruchases` campaign `120254399403700725` → C as well, added 2026-12-03 with
+Dec 1–3 re-pulled). 2026-11-23 carries a hand-set C
 value ($477.47 / 289 clicks = that campaign's hourly spend after its ~9:35 AM LA
 switch to `/registration`) and a hand-set A value ($3,647.05 / 3,965 clicks =
 the lookalike campaign's whole day, at Raymond's request — its morning traffic
@@ -227,6 +229,41 @@ the outer page — a cross-domain iframe gets its own visitor id.
   funnel sharing the ad account.
 - `get_fb_ads` AI tool: live campaign/adset/ad + creatives + Meta-pixel
   conversions + breakdowns, per the funnel's linked account.
+
+### 5.1 Ad reports (Reports tab, main funnel only)
+
+Campaign › ad set › ad tree with spend, link clicks, registrations, cost/reg,
+attended, show rate, clicked CTA, purchases, cost/purchase — per date range and
+variant. Main funnel only (needs `tracking_page_visits`). Code: `ad-reports.js`,
+`buildAdReport` + routes in `server.js`, `frontend/v4/AdReport.jsx`. Tables
+(`db/migrate_ad_reports.sql`, public): `fb_ad_catalog` (every campaign/ad set/ad
+of the account), `fb_ad_daily` (Meta spend per ad per LA day), `reg_attribution`
+(one row per registration event) + SQL `attribute_registrations(from, to)` and
+`reg_attribution_for(emails)`.
+- **Attribution rule:** a registration is credited to the registrant's LAST
+  Facebook ad click (visit with fb/ig/an/th UTMs or fbclid) in the 7 days before
+  it, across every tracked contact with that email (+ merged children). UTMs are
+  either ids (`utm_campaign`/`utm_term`/`utm_content` = campaign/ad set/ad id) or
+  names (`utm_id` = campaign id, `utm_term` = ad set name, `utm_content` = ad
+  name) — names resolve through the catalog within the campaign/ad set, `+` ≡
+  space, falling back to a "… - Copy" duplicate (Meta copies keep the
+  original's literal UTM text). `match` = id | name | partial | unresolved |
+  no_click | no_tracking.
+- **Counting:** people are bucketed by the dashboard's own `makeEventBucketer`
+  (same day/variant/identity rules as `computeDedupFromEvents`), so a range's
+  rows + "Not credited" add up to the dashboard exactly. Non-registration events
+  take the ad of the person's latest registration at/before them.
+- **Spend:** `fb_ad_daily` within the funnel's campaign scope. In a variant view
+  only campaigns mapped in `campaign_variants` show spend, and only days ≥ its
+  `since`.
+- **Freshness:** the 30-min FB cron also syncs the catalog, today's per-ad
+  spend and re-attributes the last 2 days; the 4 AM cron settles yesterday's
+  per-ad spend; viewing a range that touches the last 2 days re-attributes
+  (throttled to 2 min). Report responses are cached 60 s (ranges with today) /
+  1 h (past).
+- **Backfill:** `POST /api/admin/ad-reports/backfill {since, until?}` (admin,
+  background; poll `GET` same path). Backfilled 2026-06-01 → 2026-12-03: 88–95%
+  of each month's registrations credited to an exact ad.
 
 ---
 
