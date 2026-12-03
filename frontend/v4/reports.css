@@ -338,7 +338,16 @@
 .v4-ad-totals dd { font-size: clamp(1.375rem, 2.4vw, 2.125rem); }
 .v4-ad-bar { display: flex; align-items: center; justify-content: space-between; gap: 1rem; margin-bottom: 0.625rem; }
 .v4-ad-bar .v4-report-subhead { margin: 0; }
-.v4-ad-scroll { overflow-x: auto; border-top: 1px solid #dce0e7; }
+/* The table scrolls in its own screen-high box so the column names (and the
+   Total row) stay pinned while scrolling a long report. */
+.v4-ad-scroll {
+  overflow: auto;
+  max-height: calc(100dvh - var(--v4-navbar-height) - 1.5rem);
+  border-top: 1px solid #dce0e7;
+  overscroll-behavior: contain;
+}
+.v4-ad-table thead th { z-index: 3; box-shadow: 0 1px 0 #dce0e7; }
+.v4-ad-total th, .v4-ad-total td { position: sticky; bottom: 0; z-index: 2; background: #fff; box-shadow: 0 -1px 0 #c9ced7; }
 .v4-ad-table { width: 100%; border-collapse: collapse; font-size: max(12px, 0.875rem); font-variant-numeric: tabular-nums; }
 .v4-ad-table thead th {
   position: sticky; top: 0; background: #fff;
@@ -364,7 +373,7 @@
 }
 .v4-ad-missing .v4-ad-leaf { padding-left: 0; }
 .v4-ad-help { display: block; margin-top: 0.125rem; font-size: max(11px, 0.75rem); color: #8a93a2; white-space: normal; }
-.v4-ad-total th, .v4-ad-total td { font-weight: 600; border-top: 1px solid #c9ced7; border-bottom: none; }
+.v4-ad-total th, .v4-ad-total td { font-weight: 600; border-bottom: none; }
 .v4-ad-empty { padding: 2rem 0.75rem; text-align: center; color: #667080; }
 .v4-ad-foot { margin-top: 0.875rem; font-size: max(12px, 0.8125rem); color: #667080; }
 @media (max-width: 760px) {
@@ -375,5 +384,6 @@
   .v4-ad-table thead th:first-child,
   .v4-ad-row th { position: sticky; left: 0; z-index: 1; background: #fff; box-shadow: 1px 0 0 #eceef2; }
   .v4-ad-campaign th { background: #fafbfc; }
-  .v4-ad-table thead th:first-child { z-index: 2; }
+  .v4-ad-table thead th:first-child { z-index: 4; }
+  .v4-ad-total th { z-index: 3; }
 }
