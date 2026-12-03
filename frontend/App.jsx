@@ -19,6 +19,7 @@ import useWhatsNewTour from "./v4/useWhatsNewTour";
 import Records from "./v4/Records";
 import { Workspace, pageName } from "./v4/Workspace";
 import { Activity, People, EmailReport } from "./v4/Reports";
+import { AdReport } from "./v4/AdReport";
 import { Choice, PeriodControl, LensControl } from "./v4/Filters";
 import { Access } from "./v4/Access";
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
@@ -363,6 +364,13 @@ const api = {
     if (!res.ok) throw new Error(`Failed to fetch email report: ${res.status}`);
     return res.json();
   },
+  async getAdReport(funnel, from, to, signal) {
+    const headers = await getAuthHeaders(funnel);
+    const res = await fetch(`${API_BASE}/api/reports/ads?from=${from}&to=${to}`, { headers, signal });
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(body.error || `Failed to fetch ad report: ${res.status}`);
+    return body;
+  },
   async getEmailReportClicks(source) {
     const headers = await getAuthHeaders();
     const res = await fetch(`${API_BASE}/api/crm/email-report/clicks?source=${encodeURIComponent(source)}`, { headers });
@@ -686,6 +694,10 @@ export default function App() {
   const [crmContact, setCrmContact] = useState(null);
   const [crmContactTab, setCrmContactTab] = useState("journey");
   const [emailReport, setEmailReport] = useState(null);
+  const [adReport, setAdReport] = useState(null);
+  const [adReportLoading, setAdReportLoading] = useState(false);
+  const [adReportError, setAdReportError] = useState("");
+  const [adReportRevision, setAdReportRevision] = useState(0);
   const [emailReportLoading, setEmailReportLoading] = useState(true);
   const [emailReportError, setEmailReportError] = useState("");
   const [emailReportRevision, setEmailReportRevision] = useState(0);
@@ -1294,6 +1306,23 @@ export default function App() {
   const dateRange = reportScope?.range ?? [null, null];
   const reportPeriod = reportingWindow(dateFilter, dateRange, today, metrics);
   const recordDateRange = reportScope && dateFilter !== "all" ? reportPeriod : null;
+  const adFrom = view === "reports" ? new Date(reportPeriod.start).toISOString().slice(0, 10) : null;
+  const adTo = view === "reports" ? new Date(reportPeriod.end).toISOString().slice(0, 10) : null;
+  useEffect(() => {
+    if (!session || authLoading || view !== "reports" || !adFrom) return;
+    const controller = new AbortController();
+    setAdReportLoading(true);
+    setAdReportError("");
+    api.getAdReport(activeFunnel, adFrom, adTo, controller.signal).then(report => {
+      if (!controller.signal.aborted) setAdReport(report);
+    }).catch(err => {
+      if (!controller.signal.aborted) {
+        setAdReport(null);
+        setAdReportError(err.message || "The ad report could not be loaded.");
+      }
+    }).finally(() => { if (!controller.signal.aborted) setAdReportLoading(false); });
+    return () => controller.abort();
+  }, [session?.user?.id, authLoading, view, activeFunnel, adFrom, adTo, adReportRevision]);
   const tableRows = recordDateRange ? viewMetrics.filter(row => {
     const time = dayTime(row.date);
     return time >= recordDateRange.start && time <= recordDateRange.end;
@@ -1595,6 +1624,8 @@ export default function App() {
       search={crmSearch} setSearch={setCrmSearch} stage={crmStage} setStage={setCrmStage} salesPage={crmSalesPage} setSalesPage={setCrmSalesPage}
       pages={salesPages} onConfigure={isAdmin ? () => setSalesEditorOpen(true) : null} onOpen={openCrmContact} sourceLabel={crmSourceLabel}
       relativeTime={crmRelTime} loading={crmLoading} error={crmError} onRetry={() => setCrmRevision(v => v+1)} />}
+    {view === "reports" && <AdReport report={adReport} loading={adReportLoading} error={adReportError} onRefresh={() => setAdReportRevision(v => v+1)}
+      variant={variantFilter} controls={<>{periodControl}{variantControl}</>} />}
     {view === "emailreport" && <EmailReport report={emailReport} loading={emailReportLoading} error={emailReportError} onRefresh={() => setEmailReportRevision(v => v+1)} onOpen={openEmailDrill} />}
     <AnalystChat key={session.user.id + ":" + activeFunnel} flash={flash} activeFunnel={activeFunnel}
       userId={session.user.id} fullPage={view === "chat"} quickOpen={quickInsightsOpen}
