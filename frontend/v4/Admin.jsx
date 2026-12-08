@@ -466,11 +466,6 @@ const trafficFields = [
   { column_name: "fb_spend", display_label: "Ad spend (USD)" },
   { column_name: "fb_link_clicks", display_label: "Ad link clicks" },
 ];
-const retentionFields = [45, 60, 80].map((minutes) => ({
-  column_name: `stayed_${minutes}`,
-  display_label: `Stayed ${minutes} minutes`,
-}));
-
 export function EntryEditor({
   initial,
   onSubmit,
@@ -484,7 +479,7 @@ export function EntryEditor({
     ["Traffic", trafficFields],
     ["Funnel events", events || []],
     ["Purchase sources", sources || []],
-    ["Webinar retention", milestones ? retentionFields : []],
+    ["Webinar retention", milestones || []],
   ].filter(([, items]) => items.length);
   const [date, setDate] = useState(() =>
     new Date(dayTime(initial?.date || today)).toISOString().slice(0, 10),

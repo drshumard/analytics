@@ -69,7 +69,7 @@ prompts/tools):
 
 | Table | Scope | Drives |
 |---|---|---|
-| `public.funnels` | one row per funnel: `key`, `schema_name`, `label`, `brand`, `brand_context`, `fb_ad_account_id`, `webinar_milestones`, `is_active` | funnel list, workspace switcher, per-funnel FB sync, AI branding |
+| `public.funnels` | one row per funnel: `key`, `schema_name`, `label`, `brand`, `brand_context`, `fb_ad_account_id`, `webinar_milestones`, `milestones`, `is_active` | funnel list, workspace switcher, per-funnel FB sync, AI branding |
 | `<schema>.event_types` | `column_name` (= webhook `field` = events.event_type = daily_metrics column), `display_label`, `sort_order` | the funnel's event columns end-to-end |
 | `<schema>.purchase_sources` | `source_label` (webhook `source` value) → `column_name` → `display_label` | purchase routing + purchase columns end-to-end |
 
@@ -87,6 +87,17 @@ milestoneCols() hasStandardEvents()`. Frontend gets the same via
 viewedcta/clickedcta) and stay-time milestones (`stayed_45/60/80`,
 `webinar_milestones` flag) are just the seeded preset for analytics/native —
 custom funnels define their own events (e.g. eboov: `registered`).
+
+**Watch milestones** are per funnel: `funnels.milestones` jsonb =
+`[{ "unit": "min"|"pct", "value": N }]` (NULL = legacy 45/60/80 min when
+`webinar_milestones` is on). Minutes: webhook `"field": "stayeduntil",
+"stayeduntil": N` → column `stayed_N` (options 15/30/45/60/80/90). Percent of
+video watched: `"field": "watched", "percent": N` (25, "25" or "25%") → column
+`watched_Npct` (options 10/20/25/50/75/100). Picked per funnel in New funnel;
+`milestonesFor()/milestoneCols()/milestoneColumnFor()/milestoneKey()` in
+`server.js` drive webhook validation, dedup (value is part of the 5-min key),
+finalize, the AI worker's add_event, and `/api/me/funnels` → `meta.milestones`.
+Migration: `db/migration_funnel_milestones.sql`.
 
 `hasStandardEvents(funnel)` gates webinar-specific behavior: the hand-written AI
 prompt stages/metrics, GHL + patient-avatar tools, webinar-day registration
