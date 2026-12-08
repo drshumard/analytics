@@ -189,8 +189,59 @@ function eventTypes(funnel) { return funnelConfig.events.get(funnel) || FALLBACK
 function eventCols(funnel) { return eventTypes(funnel).map(e => e.column_name); }
 function eventColSet(funnel) { return funnelConfig.eventSets.get(funnel) || new Set(STANDARD_EVENT_COLS); }
 function hasStandardEvents(funnel) { const s = eventColSet(funnel); return STANDARD_EVENT_COLS.every(c => s.has(c)); }
-function hasMilestones(funnel) { const f = funnelConfig.funnels.get(funnel); return f ? f.webinar_milestones !== false : true; }
-function milestoneCols(funnel) { return hasMilestones(funnel) ? ['stayed_45', 'stayed_60', 'stayed_80'] : []; }
+// Watch milestones a funnel counts: { unit: 'min' | 'pct', value }.
+//   min → webhook field 'stayeduntil' + "stayeduntil": N  → column stayed_N
+//   pct → webhook field 'watched'     + "percent": N      → column watched_Npct
+// funnels.milestones (jsonb) holds the list; NULL = legacy: 45/60/80 minutes
+// when webinar_milestones is on, none when off.
+const LEGACY_MINUTE_MILESTONES = [45, 60, 80];
+const MINUTE_MILESTONE_OPTIONS = [15, 30, 45, 60, 80, 90];
+const PERCENT_MILESTONE_OPTIONS = [10, 20, 25, 50, 75, 100];
+const MILESTONE_FIELD = { min: 'stayeduntil', pct: 'watched' };
+const MILESTONE_EVENT_TYPES = Object.values(MILESTONE_FIELD);
+const milestoneColumn = (m) => (m.unit === 'pct' ? `watched_${m.value}pct` : `stayed_${m.value}`);
+const MILESTONE_COL_RE = /^(stayed_\d+|watched_\d+pct)$/;
+function milestonesFor(funnel) {
+    const f = funnelConfig.funnels.get(funnel);
+    if (Array.isArray(f?.milestones)) return f.milestones;
+    return (f ? f.webinar_milestones !== false : true) ? LEGACY_MINUTE_MILESTONES.map(value => ({ unit: 'min', value })) : [];
+}
+function hasMilestones(funnel) { return milestonesFor(funnel).length > 0; }
+function milestoneCols(funnel) { return milestonesFor(funnel).map(milestoneColumn); }
+// Webhook fields this funnel accepts for milestones ('stayeduntil' and/or 'watched').
+function milestoneFields(funnel) { return [...new Set(milestonesFor(funnel).map(m => MILESTONE_FIELD[m.unit]))]; }
+// The milestone value an event/body carries ("25", 25 or "25%" → 25), or NaN.
+function milestoneValue(type, data) {
+    const raw = type === 'watched' ? data?.percent : type === 'stayeduntil' ? data?.stayeduntil : undefined;
+    return Number(String(raw ?? '').trim().replace(/%$/, ''));
+}
+// Dedup key for any milestone event, configured or not (consumers only read the
+// funnel's own columns): stayeduntil 45 → stayed_45, watched 25 → watched_25pct.
+function milestoneKey(type, data) {
+    const v = milestoneValue(type, data);
+    if (!Number.isInteger(v) || v <= 0 || v > 1000) return null;
+    return type === 'watched' ? `watched_${v}pct` : type === 'stayeduntil' ? `stayed_${v}` : null;
+}
+// The funnel's column for this milestone event, or null if it isn't one it counts.
+function milestoneColumnFor(funnel, type, data) {
+    const key = milestoneKey(type, data);
+    return key && milestoneCols(funnel).includes(key) ? key : null;
+}
+// Validate a milestones list from an admin form → { list } or { error }.
+function parseMilestones(raw) {
+    if (raw == null) return { list: [] };
+    if (!Array.isArray(raw)) return { error: 'milestones must be a list' };
+    const list = [], seen = new Set();
+    for (const m of raw) {
+        const unit = m?.unit, value = Number(m?.value);
+        const allowed = unit === 'pct' ? PERCENT_MILESTONE_OPTIONS : unit === 'min' ? MINUTE_MILESTONE_OPTIONS : null;
+        if (!allowed || !allowed.includes(value)) return { error: `Unsupported milestone ${JSON.stringify(m)}. Minutes: ${MINUTE_MILESTONE_OPTIONS.join('/')}; percent: ${PERCENT_MILESTONE_OPTIONS.join('/')}` };
+        const k = unit + value;
+        if (!seen.has(k)) { seen.add(k); list.push({ unit, value }); }
+    }
+    list.sort((a, b) => (a.unit === b.unit ? a.value - b.value : a.unit === 'min' ? -1 : 1));
+    return { list };
+}
 
 function clientFor(funnel) {
     const f = funnelConfig.funnels.get(funnel);
@@ -1062,15 +1113,11 @@ app.post('/api/metrics/increment', webhookLimiter, authenticateWebhook, async (r
         const { field, count = 1, name, email, phone, execution_id, ...rest } = req.body;
         // Purchase source columns are NOT in validFields — purchases must always go through
         // field:'purchases' with a 'source' param so source routing and Post Webinar detection run.
-        const validFields = ['fb_spend', 'fb_link_clicks', 'purchases', ...eventCols(req.funnel), ...(hasMilestones(req.funnel) ? ['stayeduntil'] : [])];
+        const validFields = ['fb_spend', 'fb_link_clicks', 'purchases', ...eventCols(req.funnel), ...milestoneFields(req.funnel)];
 
         // ── Purchase source mapping (registry-driven; 'Post Webinar' is an
         // explicit tag that skips the 12h auto-detection) ─────────────────
         const PURCHASE_SOURCE_MAP = purchaseSourceMap(req.funnel);
-
-        // ── Webinar engagement milestone mapping ─────────────────────────
-        // field='stayeduntil' + body.stayeduntil ∈ {45,60,80} → stayed_NN column
-        const STAYED_MAP = { 45: 'stayed_45', 60: 'stayed_60', 80: 'stayed_80' };
 
         if (!validFields.includes(field)) {
             return res.status(400).json({ error: `Invalid field. Use: ${validFields.join(', ')}` });
@@ -1133,8 +1180,8 @@ app.post('/api/metrics/increment', webhookLimiter, authenticateWebhook, async (r
                 }
             } else {
                 // All other event types: 5-minute dedup window (webhook retry protection).
-                // For stayeduntil, the milestone (45/60/80) is part of the dedup key —
-                // hitting 45 then 60 from the same user within 5 min are NOT duplicates.
+                // For milestones the value (minutes / percent) is part of the dedup key —
+                // hitting 25% then 50% from the same user within 5 min are NOT duplicates.
                 const fiveMinAgo = new Date(Date.now() - 5 * 60 * 1000).toISOString();
                 let q = supabase
                     .from('events')
@@ -1144,6 +1191,9 @@ app.post('/api/metrics/increment', webhookLimiter, authenticateWebhook, async (r
                     .gte('event_time', fiveMinAgo);
                 if (field === 'stayeduntil' && rest.stayeduntil !== undefined) {
                     q = q.eq('metadata->>stayeduntil', String(rest.stayeduntil));
+                }
+                if (field === 'watched' && rest.percent !== undefined) {
+                    q = q.eq('metadata->>percent', String(milestoneValue('watched', rest)));
                 }
                 const { data: existing } = await q.limit(1);
 
@@ -1225,14 +1275,18 @@ app.post('/api/metrics/increment', webhookLimiter, authenticateWebhook, async (r
         }
 
         // ── Engagement milestone routing ─────────────────────────────
-        if (field === 'stayeduntil') {
-            const minute = Number(rest.stayeduntil);
-            const col = STAYED_MAP[minute];
+        if (MILESTONE_EVENT_TYPES.includes(field)) {
+            const col = milestoneColumnFor(req.funnel, field, rest);
             if (!col) {
-                return res.status(400).json({ error: 'stayeduntil must be 45, 60, or 80' });
+                const unit = field === 'watched' ? 'pct' : 'min';
+                const allowed = milestonesFor(req.funnel).filter(m => m.unit === unit).map(m => m.value);
+                const param = field === 'watched' ? 'percent' : 'stayeduntil';
+                return res.status(400).json({ error: `${param} must be one of: ${allowed.join(', ')}` });
             }
+            // Store the normalized number ("25%" → 25) so dedup + recounts match.
+            if (field === 'watched') rest.percent = milestoneValue('watched', rest);
             incrementField = col;
-            console.log(`⏱️  Stayeduntil: ${minute}min → ${col}`);
+            console.log(`⏱️  ${field}: ${milestoneValue(field, rest)} → ${col}`);
         }
 
         // ── Step 1: Record the event FIRST (source of truth for dedup) ──
@@ -1472,6 +1526,7 @@ app.get('/api/me/funnels', dashboardLimiter, async (req, res) => {
                 sources: purchaseSources(k).map(({ column_name, source_label, display_label }) => ({ column_name, source_label, display_label })),
                 events: eventTypes(k).map(({ column_name, display_label }) => ({ column_name, display_label })),
                 webinar_milestones: hasMilestones(k),
+                milestones: milestonesFor(k).map(m => ({ ...m, column: milestoneColumn(m), field: MILESTONE_FIELD[m.unit] })),
                 standard_events: hasStandardEvents(k),
                 split_test: !!funnelConfig.funnels.get(k)?.split_test,
             })),
@@ -1693,10 +1748,8 @@ app.delete('/api/lenses/:id', dashboardLimiter, requireAuth, async (req, res) =>
 // Computes deduplicated event counts per day. Past days are cached forever
 // (their counts can't change). Today's counts are recomputed when invalidated
 // by a webhook. This eliminates ~95% of Supabase events-table egress.
-// Event types to fetch = the funnel's configured events + purchases + stayeduntil.
-
-// stayeduntil events use metadata.stayeduntil (45|60|80) as the sub-key
-const STAYED_DEDUP_MAP = { 45: 'stayed_45', 60: 'stayed_60', 80: 'stayed_80' };
+// Event types to fetch = the funnel's configured events + purchases + milestone
+// events (stayeduntil / watched, keyed by milestoneKey()).
 
 // Purchase metadata.source → column mapping now comes from purchaseSourceMap(funnel).
 
@@ -1812,9 +1865,8 @@ function makeEventBucketer(events, cutoffMs = null, aliasMap = null, emailPhones
         if (ev.event_type === 'purchases') {
             const src = ev.metadata?.source || 'Paid Ads';
             eventKey = sourceMap[src] || 'purchases_fb';
-        } else if (ev.event_type === 'stayeduntil') {
-            const minute = Number(ev.metadata?.stayeduntil);
-            eventKey = STAYED_DEDUP_MAP[minute];
+        } else if (MILESTONE_EVENT_TYPES.includes(ev.event_type)) {
+            eventKey = milestoneKey(ev.event_type, ev.metadata);
             if (!eventKey) return null; // skip events with invalid milestone
         }
 
@@ -1884,7 +1936,7 @@ async function fetchEventsForDateRange(funnel, minDate, maxDate) {
         const { data: batch, error } = await supabase
             .from('events')
             .select('event_type, email, name, phone, event_time, metadata')
-            .in('event_type', [...eventCols(funnel), 'purchases', 'stayeduntil'])
+            .in('event_type', [...eventCols(funnel), 'purchases', ...MILESTONE_EVENT_TYPES])
             .gte('event_time', `${minDate}T00:00:00`)
             .lte('event_time', `${maxDatePadded}T23:59:59`)
             .range(page * PAGE_SIZE, (page + 1) * PAGE_SIZE - 1);
@@ -2066,7 +2118,7 @@ async function finalizeDailyMetricsForDate(funnel, isoDate) {
     const FIELD_PARENT = {
         ...Object.fromEntries(eventCols(funnel).map(c => [c, c])),
         ...Object.fromEntries(purchaseSubCols(funnel).map(c => [c, 'purchases'])),
-        stayed_45: 'stayeduntil', stayed_60: 'stayeduntil', stayed_80: 'stayeduntil',
+        ...Object.fromEntries(milestonesFor(funnel).map(m => [milestoneColumn(m), MILESTONE_FIELD[m.unit]])),
     };
 
     const updates = { finalized_at: new Date().toISOString() };
@@ -3017,7 +3069,7 @@ app.get('/api/admin/fb-account', dashboardLimiter, requireAuth, requireAdmin, as
 // POST /api/admin/funnels — provision a complete new funnel.
 // Body: { key, label, fb_ad_account_id?, sources: [{ source_label, display_label? }] }
 app.post('/api/admin/funnels', dashboardLimiter, requireAuth, requireAdmin, async (req, res) => {
-    const { key: rawKey, label, fb_ad_account_id, fb_campaign_ids: rawCampaigns, split_test: rawSplit, sources: rawSources, events: rawEvents, webinar_milestones: rawMilestones } = req.body || {};
+    const { key: rawKey, label, fb_ad_account_id, fb_campaign_ids: rawCampaigns, split_test: rawSplit, sources: rawSources, events: rawEvents, webinar_milestones: rawMilestones, milestones: rawMilestoneList } = req.body || {};
     const key = String(rawKey || '').trim().toLowerCase();
     try {
         await refreshFunnelConfig(true);
@@ -3042,20 +3094,27 @@ app.post('/api/admin/funnels', dashboardLimiter, requireAuth, requireAdmin, asyn
         // Event columns: default = the standard webinar stages; custom funnels
         // define their own (e.g. eboov's stages). Column name = the webhook
         // `field` value = the events.event_type.
-        const RESERVED_COLS = new Set(['id', 'date', 'day_of_week', 'fb_spend', 'fb_link_clicks', 'purchases', 'overrides', 'variant_splits', 'finalized_at', 'created_at', 'updated_at', 'total_purchases', 'stayeduntil', 'stayed_45', 'stayed_60', 'stayed_80', 'reg_page_visits', 'day', 'email', 'name', 'phone']);
+        const RESERVED_COLS = new Set(['id', 'date', 'day_of_week', 'fb_spend', 'fb_link_clicks', 'purchases', 'overrides', 'variant_splits', 'finalized_at', 'created_at', 'updated_at', 'total_purchases', 'stayeduntil', 'watched', 'stayed_45', 'stayed_60', 'stayed_80', 'reg_page_visits', 'day', 'email', 'name', 'phone']);
         const eventsIn = (Array.isArray(rawEvents) && rawEvents.length) ? rawEvents : FALLBACK_EVENTS.map(e => ({ event_type: e.column_name, display_label: e.display_label }));
         const seenEv = new Set();
         const events = [];
         for (const e of eventsIn) {
             const evName = String(e.event_type || e.column_name || '').trim().toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '');
             if (!/^[a-z][a-z0-9_]{1,28}$/.test(evName)) return res.status(400).json({ error: `Bad event name: "${e.event_type || e.column_name}" (2-29 chars, lowercase letters/digits/underscores)` });
-            if (RESERVED_COLS.has(evName) || evName.startsWith('purchases_')) return res.status(400).json({ error: `Event name "${evName}" is reserved` });
+            if (RESERVED_COLS.has(evName) || evName.startsWith('purchases_') || MILESTONE_COL_RE.test(evName)) return res.status(400).json({ error: `Event name "${evName}" is reserved` });
             if (seenEv.has(evName)) continue;
             seenEv.add(evName);
             events.push({ column_name: evName, display_label: String(e.display_label || '').trim() || evName });
         }
         if (!events.length) return res.status(400).json({ error: 'Define at least one event' });
-        const milestones = rawMilestones !== undefined ? !!rawMilestones : !Array.isArray(rawEvents) || rawEvents.length === 0;
+        // Milestones: an explicit list ({unit:'min'|'pct', value}) wins; the legacy
+        // boolean means the 45/60/80-minute preset.
+        const legacyOn = rawMilestones !== undefined ? !!rawMilestones : !Array.isArray(rawEvents) || rawEvents.length === 0;
+        const parsedMilestones = parseMilestones(rawMilestoneList !== undefined ? rawMilestoneList
+            : legacyOn ? LEGACY_MINUTE_MILESTONES.map(value => ({ unit: 'min', value })) : []);
+        if (parsedMilestones.error) return res.status(400).json({ error: parsedMilestones.error });
+        const milestoneList = parsedMilestones.list;
+        const milestones = milestoneList.length > 0;
 
         let fb = null;
         if (fb_ad_account_id) {
@@ -3083,10 +3142,8 @@ app.post('/api/admin/funnels', dashboardLimiter, requireAuth, requireAdmin, asyn
                 await runProvisionSQL(`ALTER TABLE ${key}.daily_metrics ADD COLUMN IF NOT EXISTS ${e.column_name} INTEGER NOT NULL DEFAULT 0`);
                 await runProvisionSQL(`INSERT INTO ${key}.event_types (column_name, display_label, sort_order) VALUES (${sqlLit(e.column_name)}, ${sqlLit(e.display_label)}, ${(i + 1) * 10}) ON CONFLICT (column_name) DO NOTHING`);
             }
-            if (milestones) {
-                for (const c of ['stayed_45', 'stayed_60', 'stayed_80']) {
-                    await runProvisionSQL(`ALTER TABLE ${key}.daily_metrics ADD COLUMN IF NOT EXISTS ${c} INTEGER NOT NULL DEFAULT 0`);
-                }
+            for (const c of milestoneList.map(milestoneColumn)) {
+                await runProvisionSQL(`ALTER TABLE ${key}.daily_metrics ADD COLUMN IF NOT EXISTS ${c} INTEGER NOT NULL DEFAULT 0`);
             }
             // Purchase columns + source config per selection
             for (let i = 0; i < sources.length; i++) {
@@ -3095,10 +3152,10 @@ app.post('/api/admin/funnels', dashboardLimiter, requireAuth, requireAdmin, asyn
                 await runProvisionSQL(`INSERT INTO ${key}.purchase_sources (column_name, source_label, display_label, sort_order) VALUES (${sqlLit(s.column_name)}, ${sqlLit(s.source_label)}, ${sqlLit(s.display_label)}, ${(i + 1) * 10}) ON CONFLICT (column_name) DO NOTHING`);
             }
             // Default lens with the chosen columns
-            const lensMetrics = ['fb_spend', 'fb_link_clicks', ...events.map(e => e.column_name), ...sources.map(s => s.column_name), 'total_purchases'];
+            const lensMetrics = ['fb_spend', 'fb_link_clicks', ...events.map(e => e.column_name), ...sources.map(s => s.column_name), ...milestoneList.map(milestoneColumn), 'total_purchases'];
             await runProvisionSQL(`INSERT INTO ${key}.dashboard_lenses (id, name, metrics, sort_order) VALUES ('default-all', 'All Metrics', ${sqlLit(JSON.stringify(lensMetrics))}::jsonb, 0)`);
             // Registry row + creator access/admin
-            await runProvisionSQL(`INSERT INTO public.funnels (key, schema_name, label, fb_ad_account_id, fb_campaign_ids, split_test, created_by, webinar_milestones) VALUES (${sqlLit(key)}, ${sqlLit(key)}, ${sqlLit(String(label).trim())}, ${fb ? sqlLit(fb.id) : 'NULL'}, ${sqlTextArray(camp.ids)}, ${!!rawSplit}, ${sqlLit(req.user.id)}, ${milestones})`);
+            await runProvisionSQL(`INSERT INTO public.funnels (key, schema_name, label, fb_ad_account_id, fb_campaign_ids, split_test, created_by, webinar_milestones, milestones) VALUES (${sqlLit(key)}, ${sqlLit(key)}, ${sqlLit(String(label).trim())}, ${fb ? sqlLit(fb.id) : 'NULL'}, ${sqlTextArray(camp.ids)}, ${!!rawSplit}, ${sqlLit(req.user.id)}, ${milestones}, ${sqlLit(JSON.stringify(milestoneList))}::jsonb)`);
             await runProvisionSQL(`INSERT INTO public.user_funnel_access (user_id, funnel) VALUES (${sqlLit(req.user.id)}, ${sqlLit(key)}) ON CONFLICT DO NOTHING`);
             await runProvisionSQL(`INSERT INTO ${key}.user_roles (user_id, role) VALUES (${sqlLit(req.user.id)}, 'admin') ON CONFLICT (user_id) DO UPDATE SET role = 'admin'`);
         } catch (provisionErr) {
@@ -3135,6 +3192,7 @@ app.post('/api/admin/funnels', dashboardLimiter, requireAuth, requireAdmin, asyn
             fb_campaigns: camp.campaigns,
             events,
             webinar_milestones: milestones,
+            milestones: milestoneList,
             split_test: !!rawSplit,
             columns: sources,
             webhook_api_key: plaintextKey,
@@ -3286,8 +3344,8 @@ app.post('/api/admin/event-types', dashboardLimiter, requireAuth, requireAdmin, 
         const evName = String(req.body?.event_type || '').trim().toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '');
         const dispLabel = String(req.body?.display_label || '').trim() || evName;
         if (!/^[a-z][a-z0-9_]{1,28}$/.test(evName)) return res.status(400).json({ error: 'Event name must be 2-29 chars: lowercase letters, digits, underscores' });
-        const RESERVED = new Set(['id', 'date', 'day_of_week', 'fb_spend', 'fb_link_clicks', 'purchases', 'overrides', 'variant_splits', 'finalized_at', 'created_at', 'updated_at', 'total_purchases', 'stayeduntil', 'stayed_45', 'stayed_60', 'stayed_80', 'reg_page_visits', 'day', 'email', 'name', 'phone']);
-        if (RESERVED.has(evName) || evName.startsWith('purchases_')) return res.status(400).json({ error: `Event name "${evName}" is reserved` });
+        const RESERVED = new Set(['id', 'date', 'day_of_week', 'fb_spend', 'fb_link_clicks', 'purchases', 'overrides', 'variant_splits', 'finalized_at', 'created_at', 'updated_at', 'total_purchases', 'stayeduntil', 'watched', 'stayed_45', 'stayed_60', 'stayed_80', 'reg_page_visits', 'day', 'email', 'name', 'phone']);
+        if (RESERVED.has(evName) || evName.startsWith('purchases_') || MILESTONE_COL_RE.test(evName)) return res.status(400).json({ error: `Event name "${evName}" is reserved` });
         await refreshFunnelConfig(true);
         const existing = eventTypes(funnel);
         if (existing.some(e => e.column_name === evName)) return res.status(400).json({ error: `Event "${evName}" already exists on this funnel` });
@@ -6320,7 +6378,7 @@ const laDayISO = (d) => d.toLocaleDateString('en-CA', { timeZone: 'America/Los_A
 function dailyColumnForEvent(ev, sourceMap, eventSet) {
     const t = ev.event_type;
     if (t === 'purchases') return sourceMap[ev.metadata?.source] || 'purchases_fb';
-    if (t === 'stayeduntil') return STAYED_DEDUP_MAP[Number(ev.metadata?.stayeduntil)] || null;
+    if (MILESTONE_EVENT_TYPES.includes(t)) return milestoneKey(t, ev.metadata);
     if (eventSet.has(t)) return t;
     return null;
 }
@@ -6426,7 +6484,7 @@ async function workerAddSale(funnel, input, ctx) {
     };
 }
 
-const workerEventTypes = (funnel) => [...eventCols(funnel), ...(hasMilestones(funnel) ? ['stayeduntil'] : [])];
+const workerEventTypes = (funnel) => [...eventCols(funnel), ...milestoneFields(funnel)];
 
 async function workerAddEvent(funnel, input, ctx) {
     const sb = clientFor(funnel);
@@ -6441,21 +6499,26 @@ async function workerAddEvent(funnel, input, ctx) {
 
     const metadata = { ...(input.metadata && typeof input.metadata === 'object' ? input.metadata : {}) };
     let column = type;
-    if (type === 'stayeduntil') {
-        const minute = Number(input.stayeduntil ?? metadata.stayeduntil);
-        column = STAYED_DEDUP_MAP[minute];
-        if (!column) return { error: 'stayeduntil events need stayeduntil: 45, 60, or 80.' };
-        metadata.stayeduntil = minute;
+    const milestoneParam = { stayeduntil: 'stayeduntil', watched: 'percent' }[type];
+    if (milestoneParam) {
+        const data = { [milestoneParam]: input[milestoneParam] ?? metadata[milestoneParam] };
+        column = milestoneColumnFor(funnel, type, data);
+        const unit = type === 'watched' ? 'pct' : 'min';
+        if (!column) return { error: `${type} events need ${milestoneParam}: ${milestonesFor(funnel).filter(m => m.unit === unit).map(m => m.value).join(', ')}.` };
+        metadata[milestoneParam] = milestoneValue(type, data);
     }
 
     const day = laDayISO(when);
     const win = 36 * 60 * 60 * 1000;
-    const { data: nearby } = await sb.from('events')
+    let nearbyQ = sb.from('events')
         .select('id, event_time')
         .eq('event_type', type)
         .ilike('email', email)
         .gte('event_time', new Date(when.getTime() - win).toISOString())
         .lte('event_time', new Date(when.getTime() + win).toISOString());
+    // A different milestone (25% vs 50%) on the same day is not a duplicate.
+    if (milestoneParam) nearbyQ = nearbyQ.eq(`metadata->>${milestoneParam}`, String(metadata[milestoneParam]));
+    const { data: nearby } = await nearbyQ;
     const existing = (nearby || []).find(ev => laDayISO(new Date(ev.event_time)) === day);
     if (existing && !input.skip_dedup) {
         return {
@@ -6654,7 +6717,7 @@ const WORKER_TOOLS = [
     },
     {
         name: 'add_event',
-        description: 'Record a non-purchase funnel event (registrations, attended, replays, viewedcta, clickedcta, stayeduntil) that was missed. Same guarantees as add_sale: event + daily counter + refinalize + cache, backdating supported, same-day duplicate protection. For purchases use add_sale.',
+        description: 'Record a non-purchase funnel event (registrations, attended, replays, viewedcta, clickedcta, stayeduntil, watched) that was missed. Same guarantees as add_sale: event + daily counter + refinalize + cache, backdating supported, same-day duplicate protection. For purchases use add_sale.',
         input_schema: {
             type: 'object',
             properties: {
@@ -6663,7 +6726,8 @@ const WORKER_TOOLS = [
                 name:        { type: 'string' },
                 phone:       { type: 'string' },
                 datetime:    { type: 'string', description: '"YYYY-MM-DD HH:mm" Pacific, or ISO with zone. Omit for now.' },
-                stayeduntil: { type: 'number', enum: [45, 60, 80], description: 'Required when event_type is stayeduntil.' },
+                stayeduntil: { type: 'number', description: 'Minutes stayed — required when event_type is stayeduntil (one of the funnel\'s minute milestones, e.g. 45, 60, 80).' },
+                percent:     { type: 'number', description: 'Percent of the video watched — required when event_type is watched (one of the funnel\'s percent milestones, e.g. 10, 25, 50, 75, 100).' },
                 metadata:    { type: 'object', description: 'Extra metadata keys, e.g. {"variant":"A","webinar_datetime_utc":"July 22nd 2026, 11:35:00 pm"}. Match the shape of existing events (describe_journey_data shows real samples).' },
                 skip_dedup:  { type: 'boolean', description: 'Set true only after the user confirms a genuine same-day duplicate.' },
             },
@@ -7653,7 +7717,7 @@ app.post('/api/sg/tag', trackLimiter, async (req, res) => {
 // Human labels for funnel events shown on the journey timeline.
 const CRM_EVENT_LABELS = {
     registrations: 'Registered', attended: 'Attended', replays: 'Watched replay',
-    viewedcta: 'Saw CTA', clickedcta: 'Clicked CTA', purchases: 'Purchased', stayeduntil: 'Stayed on webinar',
+    viewedcta: 'Saw CTA', clickedcta: 'Clicked CTA', purchases: 'Purchased', stayeduntil: 'Stayed on webinar', watched: 'Watched video',
 };
 
 function crmStageFromTypes(types) {
@@ -7895,6 +7959,7 @@ async function buildContactJourney(sb, raw, funnel = null) {
     for (const e of events) {
         let label = CRM_EVENT_LABELS[e.event_type] || e.event_type;
         if (e.event_type === 'stayeduntil' && e.metadata && e.metadata.stayeduntil) label = `Stayed ${e.metadata.stayeduntil}m`;
+        if (e.event_type === 'watched' && e.metadata && e.metadata.percent != null) label = `Watched ${e.metadata.percent}%`;
         if (e.event_type === 'purchases' && e.metadata && e.metadata.source) label = `Purchased (${e.metadata.source})`;
         timeline.push({ ts: e.event_time, kind: 'event', event_type: e.event_type, label, source: (e.metadata && e.metadata.source) || null, email: e.email || null });
     }

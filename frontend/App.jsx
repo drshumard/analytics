@@ -410,27 +410,34 @@ const DEFAULT_EVENTS = [
 ];
 let FUNNEL_SOURCES = DEFAULT_SOURCES;
 let FUNNEL_EVENTS = DEFAULT_EVENTS;
+// Watch milestones of the active funnel: [{ unit: "min"|"pct", value, column }].
+// Minutes → stayed_N ("45 min"), percent of the video → watched_Npct ("Watched 25%").
+const LEGACY_MILESTONES = [45, 60, 80].map(value => ({ unit: "min", value, column: `stayed_${value}` }));
+const MINUTE_MILESTONE_OPTIONS = [15, 30, 45, 60, 80, 90];
+const PERCENT_MILESTONE_OPTIONS = [10, 20, 25, 50, 75, 100];
+const milestoneLabel = m => m.unit === "pct" ? `Watched ${m.value}%` : `${m.value} min`;
+let FUNNEL_MILESTONE_LIST = LEGACY_MILESTONES;
 let FUNNEL_MILESTONES = true;
-const FUNNEL_META = {}; // funnel key → { label, has_fb, sources, events, webinar_milestones } from /api/me/funnels
+const FUNNEL_META = {}; // funnel key → { label, has_fb, sources, events, webinar_milestones, milestones } from /api/me/funnels
 const MK_HEAD = ["fb_spend", "fb_link_clicks", "reg_page_visits"];
-const MILESTONE_COLS = ["stayed_45", "stayed_60", "stayed_80"];
-const STATIC_COL_LABELS = { fb_spend: "FB Spend", fb_link_clicks: AD_LINK_CLICKS, reg_page_visits: TRACKED_VISITORS, registrations: "Registrations", attended: "Attended", replays: "Replays", viewedcta: "Viewed CTA", clickedcta: "Clicked CTA", stayed_45: "45 min", stayed_60: "60 min", stayed_80: "80 min", total_purchases: "Total Purchases" };
+const STATIC_COL_LABELS = { fb_spend: "FB Spend", fb_link_clicks: AD_LINK_CLICKS, reg_page_visits: TRACKED_VISITORS, registrations: "Registrations", attended: "Attended", replays: "Replays", viewedcta: "Viewed CTA", clickedcta: "Clicked CTA", total_purchases: "Total Purchases" };
 const MK = [];
 const COL_LABELS = {};
 function applyFunnelColumns(meta) {
   FUNNEL_SOURCES = meta?.sources ?? DEFAULT_SOURCES;
   FUNNEL_EVENTS = meta?.events ?? DEFAULT_EVENTS;
-  FUNNEL_MILESTONES = meta?.webinar_milestones ?? true;
+  FUNNEL_MILESTONE_LIST = meta?.milestones ?? ((meta?.webinar_milestones ?? true) ? LEGACY_MILESTONES : []);
+  FUNNEL_MILESTONES = FUNNEL_MILESTONE_LIST.length > 0;
   MK.length = 0;
-  MK.push(...MK_HEAD, ...FUNNEL_EVENTS.map(e => e.column_name), "purchases", ...FUNNEL_SOURCES.map(s => s.column_name), ...(FUNNEL_MILESTONES ? MILESTONE_COLS : []), "total_purchases");
+  MK.push(...MK_HEAD, ...FUNNEL_EVENTS.map(e => e.column_name), "purchases", ...FUNNEL_SOURCES.map(s => s.column_name), ...FUNNEL_MILESTONE_LIST.map(m => m.column), "total_purchases");
   Object.keys(COL_LABELS).forEach(k => delete COL_LABELS[k]);
   Object.assign(
     COL_LABELS,
     STATIC_COL_LABELS,
     Object.fromEntries(FUNNEL_EVENTS.map(e => [e.column_name, e.display_label])),
-    Object.fromEntries(FUNNEL_SOURCES.map(s => [s.column_name, s.display_label]))
+    Object.fromEntries(FUNNEL_SOURCES.map(s => [s.column_name, s.display_label])),
+    Object.fromEntries(FUNNEL_MILESTONE_LIST.map(m => [m.column, milestoneLabel(m)]))
   );
-  if (!FUNNEL_MILESTONES) for (const k of MILESTONE_COLS) delete COL_LABELS[k];
 }
 applyFunnelColumns(null);
 
@@ -450,11 +457,7 @@ const summaryMetricOptions = () => [
   ...FUNNEL_EVENTS.map(e => ({ key: e.column_name, label: e.display_label, defaultFormat: "number" })),
   { key: "purchases", label: "Total Purchases", defaultFormat: "number" },
   ...FUNNEL_SOURCES.map(s => ({ key: s.column_name, label: s.display_label, defaultFormat: "number" })),
-  ...(FUNNEL_MILESTONES ? [
-    { key: "stayed_45", label: "45 min", defaultFormat: "number" },
-    { key: "stayed_60", label: "60 min", defaultFormat: "number" },
-    { key: "stayed_80", label: "80 min", defaultFormat: "number" },
-  ] : []),
+  ...FUNNEL_MILESTONE_LIST.map(m => ({ key: m.column, label: milestoneLabel(m), defaultFormat: "number" })),
   { key: "total_purchases", label: "Total Purchases (alt)", defaultFormat: "number" },
 ];
 const evalFormula = createFormulaEvaluator(MK);
@@ -659,7 +662,9 @@ export default function App() {
   const activityConfig = FUNNEL_META[activeFunnel];
   const eventTypes = new Map((activityConfig?.events || DEFAULT_EVENTS).map(event => [event.column_name, event.display_label]));
   eventTypes.set("purchases", "Purchases");
-  if (activityConfig?.webinar_milestones ?? true) eventTypes.set("stayeduntil", "Webinar milestones");
+  const activityMilestones = activityConfig?.milestones ?? ((activityConfig?.webinar_milestones ?? true) ? LEGACY_MILESTONES : []);
+  if (activityMilestones.some(m => m.unit === "min")) eventTypes.set("stayeduntil", "Webinar milestones");
+  if (activityMilestones.some(m => m.unit === "pct")) eventTypes.set("watched", "Video watched");
   const activityFilter = eventTypes.has(evFilter) ? evFilter : "";
   const currentActivity = activityResult?.funnel === activeFunnel && activityResult.type === activityFilter ? activityResult : null;
   const events = currentActivity?.rows || [];
@@ -1289,10 +1294,10 @@ export default function App() {
   // can combine two arms for its event and record totals. Its cards and chart
   // read each original bucket independently, including formula operands.
   const viewMetrics = useMemo(() => projectVariantRows(metrics, variantFilter === "all" ? [] : [variantFilter], MK),
-    [metrics, variantFilter, activeFunnel, FUNNEL_EVENTS, FUNNEL_SOURCES, FUNNEL_MILESTONES]);
+    [metrics, variantFilter, activeFunnel, FUNNEL_EVENTS, FUNNEL_SOURCES, FUNNEL_MILESTONE_LIST]);
   const overviewRows = useMemo(() => view === "dash" && splitOn && selectedVariants.length === 2
     ? projectVariantRows(metrics, selectedVariants, MK) : viewMetrics,
-    [view, splitOn, selectedVariants, metrics, viewMetrics, activeFunnel, FUNNEL_EVENTS, FUNNEL_SOURCES, FUNNEL_MILESTONES]);
+    [view, splitOn, selectedVariants, metrics, viewMetrics, activeFunnel, FUNNEL_EVENTS, FUNNEL_SOURCES, FUNNEL_MILESTONE_LIST]);
 
   const today = getLADate();
   const todayTime = dayTime(today);
@@ -1339,7 +1344,7 @@ export default function App() {
   const comparisonData = useMemo(() => showingComparison ? comparePeriod(reportPeriod, selectedDates, analysisQuickPair) : null,
     [showingComparison, comparePeriod, reportPeriod.start, reportPeriod.end, reportPeriod.today, selectedDates, analysisQuickPair]);
   const overviewOptions = useMemo(() => overviewCatalog(buildColList(), customs, MK),
-    [buildColList, customs, activeFunnel, FUNNEL_EVENTS, FUNNEL_SOURCES, FUNNEL_MILESTONES]);
+    [buildColList, customs, activeFunnel, FUNNEL_EVENTS, FUNNEL_SOURCES, FUNNEL_MILESTONE_LIST]);
   const metricByKey = useMemo(() => new Map(overviewOptions.map(metric => [metric.key, metric])), [overviewOptions]);
   const chosenOverviewCards = useMemo(() => overviewSelection(overviewOptions, FUNNEL_EVENTS, userPreferences.overview_cards),
     [overviewOptions, FUNNEL_EVENTS, userPreferences.overview_cards]);
@@ -1613,7 +1618,7 @@ export default function App() {
       mode={comparingVariants ? "variants" : "trends"} onMode={setAnalysisMode} splitOn={splitOn}
       initialVariants={analysisQuickPair} controls={<>{periodControl}{!comparingVariants && variantControl}</>} onClearSelection={clearSelection} />}
     {view === "entry" && isAdmin && <EntryEditor key={activeFunnel + (editRow?.date || "new")} initial={editRow} onSubmit={submitEntry}
-      onCancel={() => {setEditRow(null);setView("dash");}} events={FUNNEL_EVENTS} sources={FUNNEL_SOURCES} milestones={FUNNEL_MILESTONES} today={today} />}
+      onCancel={() => {setEditRow(null);setView("dash");}} events={FUNNEL_EVENTS} sources={FUNNEL_SOURCES} milestones={FUNNEL_MILESTONE_LIST.map(m => ({ column_name: m.column, display_label: m.unit === "pct" ? `Watched ${m.value}% of video` : `Stayed ${m.value} minutes` }))} today={today} />}
     {view === "custom-list" && isAdmin && <MetricSettings customs={customs} onAdd={() => {setEditCM(null);setView("custom");}}
       onEdit={metric => {setEditCM(metric);setView("custom");}} onDelete={setDelCM} />}
     {view === "custom" && isAdmin && <FormulaEditor key={activeFunnel + (editCM?.id || "new")} initial={editCM} onSubmit={saveCM}
@@ -2096,7 +2101,9 @@ function NewFunnelModal({ funnel, onCancel, onCreated }) {
   const [splitTest, setSplitTest] = useState(false);
   // Standard events are individually selectable; milestones are separate.
   const [stdPicked, setStdPicked] = useState(() => new Set(DEFAULT_EVENTS.map(e => e.column_name)));
-  const [milestones, setMilestones] = useState(true);
+  // Picked watch milestones, as "min:45" / "pct:25" keys. Default = the 45/60/80-minute preset.
+  const [milestonePicks, setMilestonePicks] = useState(() => new Set(["min:45", "min:60", "min:80"]));
+  const toggleMilestone = (k, on) => setMilestonePicks(p => { const n = new Set(p); on ? n.add(k) : n.delete(k); return n; });
   const [customEvents, setCustomEvents] = useState([]);
   // Every purchase column known anywhere (defaults + every funnel's own), so the
   // list doesn't depend on which funnel is open.
@@ -2137,7 +2144,7 @@ function NewFunnelModal({ funnel, onCancel, onCreated }) {
     if (fbId.trim() && !fbCheck?.ok) { setErr("Validate the Facebook ad account first (or clear the field)."); return; }
     setBusy(true);
     try {
-      const r = await api.adminCreateFunnel({ key: key.trim(), label: label.trim(), fb_ad_account_id: fbId.trim() || undefined, fb_campaign_ids: fbId.trim() ? campaignIds : undefined, sources, events, webinar_milestones: milestones, split_test: splitTest }, funnel);
+      const r = await api.adminCreateFunnel({ key: key.trim(), label: label.trim(), fb_ad_account_id: fbId.trim() || undefined, fb_campaign_ids: fbId.trim() ? campaignIds : undefined, sources, events, milestones: [...milestonePicks].map(k => { const [unit, value] = k.split(":"); return { unit, value: Number(value) }; }), split_test: splitTest }, funnel);
       setResult(r);
       onCreated?.();
     } catch (ex) { setErr(ex.message); }
@@ -2169,7 +2176,8 @@ function NewFunnelModal({ funnel, onCancel, onCreated }) {
           <div style={{ fontWeight: 700, marginBottom: 4 }}>Webhook setup</div>
           <div><code className="wf-code">POST {window.location.origin}/api/metrics/increment</code> with header <code className="wf-code">X-API-Key</code> and a JSON body incl. <code className="wf-code">email</code>, <code className="wf-code">name</code>, <code className="wf-code">phone</code>.</div>
           <div style={{ marginTop: 6 }}>{(result.events || []).map(e => <div key={e.column_name}>{e.display_label} → <code className="wf-code">"field": "{e.column_name}"</code></div>)}</div>
-          {result.webinar_milestones && <div>Stay-time → <code className="wf-code">"field": "stayeduntil", "stayeduntil": 45 | 60 | 80</code></div>}
+          {(result.milestones || []).some(m => m.unit === "min") && <div>Minutes stayed → <code className="wf-code">"field": "stayeduntil", "stayeduntil": {result.milestones.filter(m => m.unit === "min").map(m => m.value).join(" | ")}</code></div>}
+          {(result.milestones || []).some(m => m.unit === "pct") && <div>Video watched → <code className="wf-code">"field": "watched", "percent": {result.milestones.filter(m => m.unit === "pct").map(m => m.value).join(" | ")}</code></div>}
           {result.split_test && <div>Split test → add <code className="wf-code">"variant": "A"</code> or <code className="wf-code">"B"</code> to registrations (later events inherit it)</div>}
           <div style={{ marginTop: 6 }}>{result.columns.map(c => <div key={c.column_name}>{c.display_label} purchase → <code className="wf-code">"field": "purchases", "source": "{c.source_label}"</code></div>)}</div>
         </div>
@@ -2222,11 +2230,21 @@ function NewFunnelModal({ funnel, onCancel, onCreated }) {
                 {e.display_label} <code className="wf-code">field: {e.column_name}</code>
               </label>
             ))}
-            <label className="wf-option">
-              <PanelCheckbox checked={milestones} onCheckedChange={checked => setMilestones(checked)} />
-              Stay-time 45/60/80 min <code className="wf-code">field: stayeduntil</code>
-            </label>
           </div>
+          {[["min", "Minutes stayed", MINUTE_MILESTONE_OPTIONS, v => `${v} min`, "field: stayeduntil"],
+            ["pct", "Percent of video watched", PERCENT_MILESTONE_OPTIONS, v => `${v}%`, "field: watched"]].map(([unit, title, options, label, field]) => (
+            <fieldset key={unit} className="wf-milestones">
+              <legend>{title} <code className="wf-code">{field}</code></legend>
+              <div className="wf-option-grid">
+                {options.map(v => (
+                  <label key={v} className="wf-option">
+                    <PanelCheckbox checked={milestonePicks.has(`${unit}:${v}`)} onCheckedChange={checked => toggleMilestone(`${unit}:${v}`, checked)} />
+                    {label(v)}
+                  </label>
+                ))}
+              </div>
+            </fieldset>
+          ))}
           {customEvents.map((e, i) => (
             <div key={i} style={{ marginBottom: 6 }}>
               <div style={{ display: "flex", gap: 8 }}>
