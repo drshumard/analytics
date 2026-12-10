@@ -1,0 +1,82 @@
+/* Email report — panels and charts styled after the Overview trend (daybook.css). */
+.v4-em-panels {
+  display: grid;
+  grid-template-columns: minmax(0, 1.72fr) minmax(15.5rem, 1fr);
+  gap: 1rem;
+  margin-bottom: 2rem;
+}
+.v4-em-panel {
+  min-width: 0;
+  padding: 1.375rem 1.375rem 1.125rem;
+  background: #fff;
+  border: 1px solid #dce0e7;
+  border-radius: 0.75rem;
+  display: flex;
+  flex-direction: column;
+}
+.v4-em-panel-head h2 { margin: 0; font-size: 1.07rem; line-height: 1.3; letter-spacing: -0.04em; font-weight: 590; }
+.v4-em-panel-head p { margin: 0.25rem 0 0; color: #667080; font-size: 0.8125rem; }
+
+.v4-em-chart {
+  --rail: 2.5rem;
+  display: grid;
+  grid-template-columns: var(--rail) 1fr;
+  grid-template-rows: 10rem 1.25rem;
+  margin-top: auto;
+  padding-top: 1.5rem;
+}
+.v4-em-grid { grid-area: 1 / 1 / 2 / 3; display: flex; flex-direction: column; justify-content: space-between; }
+.v4-em-grid > span { display: flex; align-items: center; height: 0; }
+.v4-em-grid b { width: var(--rail); font-size: 0.73rem; font-weight: 400; color: #667080; }
+.v4-em-grid i { flex: 1; border-top: 1px dashed #d9dde6; }
+.v4-em-grid > :last-child i { border-top-style: solid; }
+.v4-em-bars, .v4-em-x { display: grid; grid-template-columns: repeat(var(--bins), minmax(0, 1fr)); }
+.v4-em-bars { grid-area: 1 / 2 / 2 / 3; z-index: 1; }
+.v4-em-bars button {
+  position: relative; display: flex; align-items: flex-end; justify-content: center;
+  min-width: 0; height: 100%; padding: 0; border: 0; background: transparent; cursor: crosshair;
+}
+.v4-em-bars button[data-active] { background: linear-gradient(to top, rgb(49 85 217 / 6%), transparent); }
+.v4-em-bar {
+  position: relative; display: block; width: 64%; max-width: 1.625rem;
+  background: #bac7f8; border-radius: 0.1875rem 0.1875rem 0 0; overflow: hidden;
+}
+.v4-em-bars button[data-active] .v4-em-bar { background: #8ea3f2; }
+.v4-em-bar-buy { position: absolute; left: 0; right: 0; bottom: 0; background: #3155d9; }
+.v4-em-x { grid-area: 2 / 2 / 3 / 3; align-items: end; color: #667080; font-size: 0.72rem; }
+.v4-em-x span { grid-row: 1; white-space: nowrap; justify-self: center; }
+.v4-em-x span:first-child { justify-self: start; }
+.v4-em-x span:last-child:not(:first-child) { justify-self: end; }
+.v4-em-foot {
+  display: flex; justify-content: space-between; gap: 1rem; margin-top: 0.9375rem; padding-top: 0.625rem;
+  border-top: 1px solid #edf0f3; font-size: 0.78rem; color: #667080;
+}
+.v4-em-foot strong { color: #1d2430; font-weight: 600; }
+
+.v4-em-funnel ol { list-style: none; margin: 1.25rem 0 0; padding: 0; display: grid; gap: 1.125rem; }
+.v4-em-funnel li > div { display: flex; justify-content: space-between; align-items: baseline; font-size: 0.875rem; color: #1d2430; }
+.v4-em-funnel li strong { font-size: 1.375rem; font-weight: 550; letter-spacing: -0.03em; font-variant-numeric: tabular-nums; }
+.v4-em-track { display: block; height: 0.5rem; margin-top: 0.375rem; background: #eef1f6; border-radius: 99px; overflow: hidden; }
+.v4-em-track span { display: block; height: 100%; border-radius: inherit; background: #bac7f8; }
+.v4-em-track span[data-step="1"] { background: #6f87e6; }
+.v4-em-track span[data-step="2"], .v4-em-funnel li:last-child .v4-em-track span { background: #3155d9; }
+.v4-em-funnel small { display: block; margin-top: 0.3125rem; font-size: 0.75rem; color: #667080; }
+.v4-em-note { margin: auto 0 0; padding-top: 1rem; font-size: 0.78rem; color: #667080; }
+
+.v4-ad-row th .v4-em-name { display: grid; gap: 0.375rem; width: 100%; text-align: left; }
+.v4-em-name-text { display: inline-flex; align-items: center; gap: 0.5rem; min-width: 0; }
+.v4-em-name-text > span { overflow-wrap: anywhere; }
+.v4-ad-row th .v4-em-name:hover .v4-em-name-text > span { text-decoration: underline; text-underline-offset: 3px; }
+.v4-em-badge { flex: none; padding: 0.0625rem 0.4375rem; border-radius: 99px; background: #e8edff; color: #2b47b8; font-size: 0.6875rem; font-weight: 550; }
+.v4-em-share { display: block; height: 0.25rem; width: 100%; max-width: 16rem; background: #eef1f6; border-radius: 99px; overflow: hidden; }
+.v4-em-share span { display: block; height: 100%; background: #8ea3f2; border-radius: inherit; }
+.v4-em-tip { margin: 0.75rem 0 0; font-size: max(12px, 0.8125rem); color: #4b5463; line-height: 1.55; }
+.v4-em-tip code, .v4-email-report .v4-ad-foot code { font-size: 0.92em; background: #f2f4f8; padding: 0.0625rem 0.3125rem; border-radius: 4px; overflow-wrap: anywhere; }
+
+@media (max-width: 900px) {
+  .v4-em-panels { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 760px) {
+  .v4-em-panel { padding: 1rem; }
+  .v4-em-chart { grid-template-rows: 8rem 1.25rem; }
+}

@@ -18,7 +18,8 @@ import WhatsNewTour from "./v4/WhatsNewTour";
 import useWhatsNewTour from "./v4/useWhatsNewTour";
 import Records from "./v4/Records";
 import { Workspace, pageName } from "./v4/Workspace";
-import { Activity, People, EmailReport } from "./v4/Reports";
+import { Activity, People } from "./v4/Reports";
+import { EmailReport } from "./v4/EmailReport";
 import { AdReport } from "./v4/AdReport";
 import { Choice, PeriodControl, PeriodStepper, LensControl } from "./v4/Filters";
 import { Access } from "./v4/Access";
@@ -383,9 +384,10 @@ const api = {
     if (!res.ok) throw new Error(body.error || `Failed to fetch ad report: ${res.status}`);
     return body;
   },
-  async getEmailReportClicks(source, from, to) {
+  async getEmailReportClicks({ page, label }, from, to) {
     const headers = await getAuthHeaders();
-    const res = await fetch(`${API_BASE}/api/crm/email-report/clicks?source=${encodeURIComponent(source)}&from=${from || ""}&to=${to || ""}`, { headers });
+    const q = new URLSearchParams({ ...(page ? { page } : { label }), from: from || "", to: to || "" });
+    const res = await fetch(`${API_BASE}/api/crm/email-report/clicks?${q}`, { headers });
     if (!res.ok) throw new Error(`Failed to fetch clicks: ${res.status}`);
     return res.json();
   },
@@ -1089,13 +1091,16 @@ export default function App() {
     reportDetailRequest.current += 1;
     setEmailDrill(null);
   };
-  const openEmailDrill = async (source) => {
+  // target = { page | label, title, clicks, people, buyers } from a report row.
+  const openEmailDrill = async (target) => {
     const request = ++reportDetailRequest.current;
     setEmailDrillLoading(true);
-    setEmailDrill({ source, clicks: [] });
+    setEmailDrill({ ...target, clicks: [] });
     try {
-      const result = await api.getEmailReportClicks(source, emailReport?.from, emailReport?.to);
-      if (request === reportDetailRequest.current) setEmailDrill(result);
+      const result = await api.getEmailReportClicks(target, emailReport?.from, emailReport?.to);
+      // The list stops at 500 clicks; the header shows the row's full totals.
+      if (request === reportDetailRequest.current) setEmailDrill({ ...result, title: target.title,
+        total_clicks: target.clicks ?? result.total_clicks, people: target.people ?? result.people, buyers: target.buyers ?? result.buyers });
     } catch (e) {
       if (request === reportDetailRequest.current) { flash(e.message, "err"); setEmailDrill(null); }
     } finally {
@@ -1652,7 +1657,7 @@ export default function App() {
       relativeTime={crmRelTime} loading={crmLoading} error={crmError} onRetry={() => setCrmRevision(v => v+1)} />}
     {view === "reports" && <AdReport report={adReport} loading={adReportLoading} error={adReportError} onRefresh={() => setAdReportRevision(v => v+1)}
       variant={variantFilter} controls={<>{periodControl}{variantControl}</>} />}
-    {view === "emailreport" && <EmailReport report={emailReport} loading={emailReportLoading} error={emailReportError} onRefresh={() => setEmailReportRevision(v => v+1)}
+    {view === "emailreport" && <EmailReport report={emailReport} loading={emailReportLoading} error={emailReportError} onRefresh={() => setEmailReportRevision(v => v+1)} onOpen={openEmailDrill}
       controls={<>{periodControl}{dateFilter !== "all" && <PeriodStepper label={periodLabel(reportPeriod.start, reportPeriod.end, true)} canNext={reportPeriod.end < reportPeriod.today} onStep={stepReportPeriod} />}</>}
       onConfigure={isAdmin ? () => setCheckoutEditorOpen(true) : null} />}
     <AnalystChat key={session.user.id + ":" + activeFunnel} flash={flash} activeFunnel={activeFunnel}
@@ -2881,7 +2886,7 @@ function EmailDrillModal({ drill, loading, onClose, onOpenContact }) {
     return `${Math.round(h / 24)}d later`;
   };
   return (
-    <WorkflowPanel title={drill.source || "Unspecified email source"} description={loading ? "Loading email click details…" : <span className="wf-statline"><span><strong>{drill.total_clicks ?? clicks.length}</strong> clicks</span><span><strong>{drill.people ?? "—"}</strong> people</span><span><strong>{drill.buyers ?? "—"}</strong> buyers</span></span>} onDismiss={onClose} wide>
+    <WorkflowPanel title={drill.title} description={loading ? "Loading email click details…" : <span className="wf-statline"><span><strong>{drill.total_clicks ?? clicks.length}</strong> clicks</span><span><strong>{drill.people ?? "—"}</strong> people</span><span><strong>{drill.buyers ?? "—"}</strong> buyers</span></span>} onDismiss={onClose} wide>
       <div className="wf-body">
         {/* Funnel-stage breakdown — of the people who clicked this source, how far they got */}
         {!loading && drill.funnel && drill.funnel.clickers > 0 && (() => {
@@ -2916,7 +2921,7 @@ function EmailDrillModal({ drill, loading, onClose, onOpenContact }) {
                   );
                 })}
               </div>
-              <div style={{ fontSize: 11, color: "var(--ds-gray-600)", marginTop: 10 }}>% of the {base.toLocaleString()} identified people who clicked this email. Post‑webinar emails reach people who already registered/attended — this is their overall funnel position.</div>
+              <div style={{ fontSize: 11, color: "var(--ds-gray-600)", marginTop: 10 }}>% of the {base.toLocaleString()} identified people who clicked. Post‑webinar emails reach people who already registered/attended — this is their overall funnel position.</div>
             </div>
           );
         })()}
@@ -2924,11 +2929,11 @@ function EmailDrillModal({ drill, loading, onClose, onOpenContact }) {
           {loading ? (
             <div style={{ textAlign: "center", padding: "48px 0", color: "var(--ds-gray-600)" }}>Loading…</div>
           ) : clicks.length === 0 ? (
-            <div style={{ textAlign: "center", padding: "48px 0", color: "var(--ds-gray-600)" }}>No clicks recorded for this source yet.</div>
+            <div style={{ textAlign: "center", padding: "48px 0", color: "var(--ds-gray-600)" }}>No email clicks here in this date range.</div>
           ) : (
             <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13 }}>
               <thead>
-                <tr>{["Person", "Clicked", "Landing page", "Purchase"].map((h, i) => <th key={h} style={{ ...S.th, textAlign: i === 1 || i === 3 ? "right" : "left", position: "sticky", top: 0 }}>{h}</th>)}</tr>
+                <tr>{["Person", "Clicked", drill.page ? "Email" : "Landing page", "Bought after"].map((h, i) => <th key={h} style={{ ...S.th, textAlign: i === 1 || i === 3 ? "right" : "left", position: "sticky", top: 0 }}>{h}</th>)}</tr>
               </thead>
               <tbody>
                 {clicks.map((c, i) => {
@@ -2942,7 +2947,7 @@ function EmailDrillModal({ drill, loading, onClose, onOpenContact }) {
                         {c.email && c.name && <div style={{ fontSize: 12, color: "var(--ds-gray-700)" }}>{c.email}</div>}
                       </td>
                       <td style={{ ...S.td, textAlign: "right", color: "var(--ds-gray-700)", whiteSpace: "nowrap" }}>{fmtWhen(c.click_ts)}</td>
-                      <td style={{ ...S.td, textAlign: "left", color: "var(--ds-gray-700)", maxWidth: 280, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={c.current_url}>{path}</td>
+                      <td style={{ ...S.td, textAlign: "left", color: "var(--ds-gray-700)", maxWidth: 280, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={c.current_url}>{drill.page ? (c.label || "—") : path}</td>
                       <td style={{ ...S.td, textAlign: "right", whiteSpace: "nowrap" }}>
                         {c.purchased_at
                           ? <span style={{ color: "#047857", fontWeight: 600 }}>✓ {fmtGap(c.click_ts, c.purchased_at)}</span>
