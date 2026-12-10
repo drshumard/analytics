@@ -5860,6 +5860,8 @@ const INSIGHTS_TOOLS = [
             type: 'object',
             properties: {
                 window_days: { type: 'number', description: 'Optional cap: only count a purchase if it happens within this many days after the click. Omit for no cap (any purchase after the click counts).' },
+                from: { type: 'string', description: 'Optional first LA day (YYYY-MM-DD). Omit for all time.' },
+                to: { type: 'string', description: 'Optional last LA day (YYYY-MM-DD). Omit for today.' },
             },
         },
     },
@@ -6010,7 +6012,7 @@ async function executeInsightsTool(name, input, ctx) {
             case 'get_sales_page_visits':
                 return await getSalesPageVisits(funnel, input || {});
             case 'get_email_report':
-                return await getEmailReportData(funnel, input && input.window_days);
+                return await getEmailReportData(funnel, { windowDays: input && input.window_days, from: input && input.from, to: input && input.to });
             case 'remember':
                 if (!input.key || !input.value) return { error: 'key and value required' };
                 return await rememberFact(funnel, userId, input.key, input.value);
@@ -7276,6 +7278,7 @@ const ATTR_KNOWN_FIELDS = [
     'utm_id', 'campaign_id', 'adset_id', 'ad_id',
     'fbclid', 'fbc', 'fbp', 'gclid', 'ttclid', 'source_link_tag', 'fb_ad_set_id', 'google_campaign_id',
     'source', 'traffic_source',   // email-link params: el → source, htrafficsource → traffic_source
+    'email_click',                // "true" on the one pageview that opened an email link
 ];
 
 // The tracker script is loaded once; per-request placeholders are swapped in.
@@ -7642,7 +7645,10 @@ app.post('/api/sg/pageview', trackLimiter, async (req, res) => {
         if (!d.contact_id) return res.status(400).json({ error: 'contact_id required' });
         const eid = await resolveContactId(sb, d.contact_id);
         await upsertContact(sb, { contact_id: eid, session_id: d.session_id, attribution: d.attribution, user_agent: d.user_agent }, now, ip);
-        const vid = await logVisit(sb, eid, d.session_id, d.current_url, d.referrer_url, d.page_title, d.attribution, now, ip);
+        // email_click marks the one pageview that opened an email link (the visit's own
+        // attribution only; the contact's stored attribution stays clean).
+        const visitAttr = d.email_click === true ? { ...(d.attribution || {}), email_click: true } : d.attribution;
+        const vid = await logVisit(sb, eid, d.session_id, d.current_url, d.referrer_url, d.page_title, visitAttr, now, ip);
         await ipAutoStitch(sb, eid, ip, now);
         res.json({ status: 'ok', visit_id: vid, contact_id: eid });
     } catch (e) { console.error('❌ POST /api/sg/pageview:', e.message); res.status(500).json({ error: 'tracking error' }); }
@@ -8134,108 +8140,191 @@ function emailReportRows(result) {
     return result.data;
 }
 
-async function getEmailReportData(funnel, windowDays) {
+// A click is the one pageview that opened an email link: shumard.js flags it
+// (attribution.email_click = "true"). Tagged visits from before that flag existed
+// can't be told apart from later page views (the tags persist in the browser), so
+// for those the person's FIRST tagged visit per source stands in for the click.
+// Email checkout pages (app_settings.email_checkout_pages, a URL list) count every
+// visit, tagged or not. Days are LA days. "Buyer" = purchased at/after the click
+// (or checkout visit), optionally within window days.
+const EMAIL_PAGE_SQL = (col) => `lower(rtrim(split_part(split_part(${col},'?',1),'#',1),'/'))`;
+function normalizeCheckoutUrl(raw) {
+    const u = String(raw || '').trim().toLowerCase().split('?')[0].split('#')[0].replace(/\/+$/, '');
+    return /^https?:\/\/[^/\s]+\S*$/.test(u) ? u : null;
+}
+async function getEmailCheckoutPages(funnel) {
+    const { data } = await clientFor(funnel).from('app_settings').select('value').eq('key', 'email_checkout_pages').maybeSingle();
+    return Array.isArray(data?.value) ? data.value : [];
+}
+const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/;
+function emailReportWindow(windowDays) {
+    const n = parseInt(windowDays, 10);
+    return n > 0 ? Math.min(n, 3650) : 0;
+}
+function emailReportCTEs({ from, to, win, pages }) {
+    const lo = `(${sqlLit(from)}::date::timestamp AT TIME ZONE 'America/Los_Angeles')`;
+    const hi = `((${sqlLit(to)}::date + 1)::timestamp AT TIME ZONE 'America/Los_Angeles')`;
+    const pageList = pages.length ? `ARRAY[${pages.map(sqlLit).join(',')}]` : `ARRAY[]::text[]`;
+    const src = `coalesce(nullif(v.attribution->>'source',''),'(no source)')`;
+    return {
+        bought: (x) => `EXISTS (SELECT 1 FROM buys b WHERE b.email = ${x}.email AND b.event_time >= ${x}.ts${win ? ` AND b.event_time <= ${x}.ts + interval '1 day' * ${win}` : ''})`,
+        sql: `tagged AS (
+            SELECT v.contact_id, v.timestamp AS ts, v.current_url, v.client_ip, ${src} AS source,
+                   coalesce(v.attribution->>'email_click' = 'true', false) AS flagged,
+                   row_number() OVER (PARTITION BY v.contact_id, ${src} ORDER BY v.timestamp) AS nth
+            FROM tracking_page_visits v
+            WHERE lower(v.attribution->>'traffic_source') = 'email'
+        ), clicks AS MATERIALIZED (
+            SELECT t.*, lower(c.email) AS email, c.name, coalesce(lower(c.email), t.contact_id::text) AS person,
+                   (t.ts AT TIME ZONE 'America/Los_Angeles')::date AS day
+            FROM tagged t LEFT JOIN tracking_contacts c ON c.contact_id = t.contact_id
+            WHERE (t.flagged OR t.nth = 1) AND t.ts >= ${lo} AND t.ts < ${hi}
+        ), checkout AS MATERIALIZED (
+            SELECT v.timestamp AS ts, ${EMAIL_PAGE_SQL('v.current_url')} AS page,
+                   lower(c.email) AS email, coalesce(lower(c.email), v.contact_id::text) AS person,
+                   (v.timestamp AT TIME ZONE 'America/Los_Angeles')::date AS day
+            FROM tracking_page_visits v LEFT JOIN tracking_contacts c ON c.contact_id = v.contact_id
+            WHERE ${EMAIL_PAGE_SQL('v.current_url')} = ANY(${pageList}) AND v.timestamp >= ${lo} AND v.timestamp < ${hi}
+        ), buys AS MATERIALIZED (
+            SELECT lower(email) AS email, event_time FROM events
+            WHERE event_type = 'purchases' AND email IS NOT NULL AND event_time >= ${lo}
+        )`,
+    };
+}
+// Funnels without visitor tracking (only the main funnel's schema has the tracking
+// tables; native lacks even ai_run_sql) have no email clicks: empty, not an error.
+const emailTablesMissing = (r) => /does not exist|could not find the (table|function)/i.test(r.error?.message || r.data?.error || '');
+
+async function getEmailReportData(funnel, { windowDays, from, to } = {}) {
     const sb = clientFor(funnel);
-    // Attribution = click → sale ordering: a "buyer" is anyone who PURCHASED AFTER
-    // clicking the email. No time cap by default; pass windowDays to additionally
-    // require the purchase within N days of the click.
-    const win = (windowDays != null && windowDays !== '' && parseInt(windowDays, 10) > 0) ? Math.min(parseInt(windowDays, 10), 3650) : 0;
-    const upperBound = win > 0 ? ` AND e.event_time <= cl.click_ts + (interval '1 day' * ${win})` : '';
-    const clicksCTE = `clicks AS (
-        SELECT v.attribution->>'source' AS source, lower(c.email) AS email, v.contact_id, v.timestamp AS click_ts
-        FROM tracking_page_visits v
-        LEFT JOIN tracking_contacts c ON c.contact_id = v.contact_id
-        WHERE lower(v.attribution->>'traffic_source') = 'email'
-    )`;
-    const buyersCTE = `buyers AS (
-        SELECT DISTINCT cl.source AS source, cl.email AS email
-        FROM clicks cl
-        JOIN events e ON e.event_type='purchases' AND e.email IS NOT NULL AND lower(e.email) = cl.email
-             AND e.event_time >= cl.click_ts${upperBound}
-        WHERE cl.email IS NOT NULL
-    )`;
-    const perSourceSql = `WITH ${clicksCTE}, ${buyersCTE}
-        SELECT coalesce(cl.source, '(no source)') AS source,
-               count(*)::int AS clicks,
-               count(DISTINCT cl.email)::int AS people,
-               count(DISTINCT b.email)::int AS buyers
-        FROM clicks cl
-        LEFT JOIN buyers b ON b.source IS NOT DISTINCT FROM cl.source AND b.email = cl.email
-        GROUP BY coalesce(cl.source, '(no source)')
-        ORDER BY clicks DESC`;
-    const totalsSql = `WITH ${clicksCTE}, ${buyersCTE}
-        SELECT count(*)::int AS clicks, count(DISTINCT cl.email)::int AS people, count(DISTINCT b.email)::int AS buyers
-        FROM clicks cl
-        LEFT JOIN buyers b ON b.email = cl.email`;
+    const win = emailReportWindow(windowDays);
+    to = ISO_DAY.test(to || '') ? to : laDayISO(new Date());
+    from = ISO_DAY.test(from || '') && from <= to ? from : '2020-01-01';
+    const pages = await getEmailCheckoutPages(funnel).catch(() => []);
+    const { sql, bought } = emailReportCTEs({ from, to, win, pages });
+    const clicksSql = `WITH ${sql}, c2 AS (
+            SELECT cl.day, cl.source, cl.person, ${bought('cl')} AS bought,
+                   EXISTS (SELECT 1 FROM checkout k WHERE k.person = cl.person AND k.ts >= cl.ts) AS reached
+            FROM clicks cl
+        )
+        SELECT GROUPING(day)::int AS g_day, GROUPING(source)::int AS g_source, day::text AS day, source,
+               count(*)::int AS clicks, count(DISTINCT person)::int AS people,
+               (count(DISTINCT person) FILTER (WHERE bought))::int AS buyers,
+               (count(DISTINCT person) FILTER (WHERE reached))::int AS reached_checkout
+        FROM c2 GROUP BY GROUPING SETS ((day), (source), ())`;
+    const checkoutSql = `WITH ${sql}, k2 AS (
+            SELECT k.day, k.page, k.person, ${bought('k')} AS bought FROM checkout k
+        )
+        SELECT GROUPING(day)::int AS g_day, GROUPING(page)::int AS g_page, day::text AS day, page,
+               count(*)::int AS visits, count(DISTINCT person)::int AS visitors,
+               (count(DISTINCT person) FILTER (WHERE bought))::int AS buyers
+        FROM k2 GROUP BY GROUPING SETS ((day), (page), ())`;
     const [r1, r2] = await Promise.all([
-        sb.rpc('ai_run_sql', { query: perSourceSql }),
-        sb.rpc('ai_run_sql', { query: totalsSql }),
+        sb.rpc('ai_run_sql', { query: clicksSql }),
+        pages.length ? sb.rpc('ai_run_sql', { query: checkoutSql }) : Promise.resolve({ data: [] }),
     ]);
-    // Funnels without visitor tracking (only the main funnel's schema has the
-    // tracking tables; native lacks even ai_run_sql) have no email clicks: an
-    // empty report, not an error.
-    const missing = (r) => /does not exist|could not find the (table|function)/i.test(r.error?.message || r.data?.error || '');
-    if (missing(r1) || missing(r2)) {
-        return { sources: [], totals: { clicks: 0, people: 0, buyers: 0, conversion: 0, window_days: win || null } };
-    }
+    const missing = emailTablesMissing(r1);
+    const clickRows = missing ? [] : emailReportRows(r1);
+    const checkoutRows = missing ? [] : emailReportRows(r2);
     const pct = (a, b) => (b > 0 ? Math.round((a / b) * 1000) / 10 : 0);
-    const rows = emailReportRows(r1);
-    const sources = rows.map(r => ({ ...r, conversion: pct(r.buyers, r.people) }));
-    const t = emailReportRows(r2)[0] || { clicks: 0, people: 0, buyers: 0 };
-    const totals = { clicks: t.clicks || 0, people: t.people || 0, buyers: t.buyers || 0, conversion: pct(t.buyers || 0, t.people || 0), window_days: win || null };
-    return { sources, totals };
+    const zero = { clicks: 0, people: 0, buyers: 0, reached_checkout: 0, checkout_visits: 0, checkout_visitors: 0, checkout_buyers: 0 };
+    const t = clickRows.find(r => r.g_day && r.g_source) || {};
+    const kt = checkoutRows.find(r => r.g_day && r.g_page) || {};
+    const totals = {
+        clicks: t.clicks || 0, people: t.people || 0, buyers: t.buyers || 0, reached_checkout: t.reached_checkout || 0,
+        conversion: pct(t.buyers || 0, t.people || 0),
+        checkout_visits: kt.visits || 0, checkout_visitors: kt.visitors || 0, checkout_buyers: kt.buyers || 0,
+        window_days: win || null,
+    };
+    const byDay = new Map();
+    const dayRow = (d) => { if (!byDay.has(d)) byDay.set(d, { day: d, ...zero }); return byDay.get(d); };
+    // Every day of a bounded range (newest first), so the table reads like the calendar.
+    if (from !== '2020-01-01') {
+        for (let d = new Date(to + 'T12:00:00Z'); d.toISOString().slice(0, 10) >= from && byDay.size < 400; d.setUTCDate(d.getUTCDate() - 1)) dayRow(d.toISOString().slice(0, 10));
+    }
+    for (const r of clickRows) if (!r.g_day) Object.assign(dayRow(r.day), { clicks: r.clicks, people: r.people, buyers: r.buyers, reached_checkout: r.reached_checkout });
+    for (const r of checkoutRows) if (!r.g_day) Object.assign(dayRow(r.day), { checkout_visits: r.visits, checkout_visitors: r.visitors, checkout_buyers: r.buyers });
+    const days = [...byDay.values()].sort((a, b) => b.day.localeCompare(a.day));
+    const sources = clickRows.filter(r => !r.g_source && r.g_day)
+        .map(r => ({ source: r.source, clicks: r.clicks, people: r.people, buyers: r.buyers, reached_checkout: r.reached_checkout, conversion: pct(r.buyers, r.people) }))
+        .sort((a, b) => b.clicks - a.clicks);
+    const pageStats = new Map(checkoutRows.filter(r => !r.g_page && r.g_day).map(r => [r.page, r]));
+    const pageRows = pages.map(url => {
+        const r = pageStats.get(url) || {};
+        return { url, visits: r.visits || 0, visitors: r.visitors || 0, buyers: r.buyers || 0, conversion: pct(r.buyers || 0, r.visitors || 0) };
+    });
+    return { from, to, window_days: win || null, checkout_pages: pages, totals, days, sources, pages: pageRows };
 }
 
 app.get('/api/crm/email-report', dashboardLimiter, requireAuth, async (req, res) => {
     try {
-        res.json(await getEmailReportData(req.funnel, req.query.window));
+        res.json(await getEmailReportData(req.funnel, { windowDays: req.query.window, from: req.query.from, to: req.query.to }));
     } catch (err) {
         console.error('❌ GET /api/crm/email-report error:', err.message);
         res.status(500).json({ error: 'Internal server error' });
     }
 });
 
-// Drill-down: every individual email click for one source — who, when, what page,
+// Email-only checkout pages: a plain URL list (query string, #hash, trailing slash
+// and case ignored). Any admin can add as many as they like.
+app.get('/api/email-checkout-pages', dashboardLimiter, requireAuth, async (req, res) => {
+    try { res.json({ pages: await getEmailCheckoutPages(req.funnel) }); }
+    catch (err) { console.error('❌ GET /api/email-checkout-pages error:', err.message); res.status(500).json({ error: 'Internal server error' }); }
+});
+app.put('/api/email-checkout-pages', dashboardLimiter, requireAuth, async (req, res) => {
+    try {
+        const supabase = clientFor(req.funnel);
+        const { data: roleData } = await supabase.from('user_roles').select('role').eq('user_id', req.user.id).single();
+        if (roleData?.role !== 'admin') return res.status(403).json({ error: 'Admin access required' });
+        const raw = Array.isArray(req.body?.pages) ? req.body.pages : [];
+        const pages = [];
+        for (const item of raw) {
+            if (!String(item || '').trim()) continue;
+            const url = normalizeCheckoutUrl(item);
+            if (!url) return res.status(400).json({ error: `"${String(item).trim()}" must be a full URL (https://…)` });
+            if (!pages.includes(url)) pages.push(url);
+        }
+        if (!pages.length) await supabase.from('app_settings').delete().eq('key', 'email_checkout_pages');
+        else {
+            const { error } = await supabase.from('app_settings')
+                .upsert({ key: 'email_checkout_pages', value: pages, updated_at: new Date().toISOString() }, { onConflict: 'key' });
+            if (error) throw error;
+        }
+        res.json({ pages });
+    } catch (err) {
+        console.error('❌ PUT /api/email-checkout-pages error:', err.message);
+        res.status(500).json({ error: err.message || 'Internal server error' });
+    }
+});
+
+// Drill-down: every email click for one source in the range — who, when, what page,
 // and whether/when they purchased after. The granular view behind a source row.
-async function getEmailReportClicks(funnel, source, windowDays) {
+async function getEmailReportClicks(funnel, source, { windowDays, from, to } = {}) {
     const sb = clientFor(funnel);
-    const win = (windowDays != null && windowDays !== '' && parseInt(windowDays, 10) > 0) ? Math.min(parseInt(windowDays, 10), 3650) : 0;
-    const upperBound = win > 0 ? ` AND e.event_time <= v.timestamp + (interval '1 day' * ${win})` : '';
-    // Exact-match the el= source; '(no source)' / empty means the source key was absent.
-    const esc = (s) => String(s).replace(/'/g, "''").replace(/[;\\]/g, '');
-    const sourceCond = (!source || source === '(no source)')
-        ? "v.attribution->>'source' IS NULL"
-        : `v.attribution->>'source' = '${esc(source)}'`;
-    const sql = `
-        SELECT v.timestamp AS click_ts,
-               v.current_url,
-               v.client_ip,
-               c.email, c.name, c.contact_id,
-               p.event_time AS purchased_at,
-               p.metadata->>'source' AS purchase_source
-        FROM tracking_page_visits v
-        LEFT JOIN tracking_contacts c ON c.contact_id = v.contact_id
+    const win = emailReportWindow(windowDays);
+    to = ISO_DAY.test(to || '') ? to : laDayISO(new Date());
+    from = ISO_DAY.test(from || '') && from <= to ? from : '2020-01-01';
+    const { sql } = emailReportCTEs({ from, to, win, pages: [] });
+    const srcCond = `cl.source = ${sqlLit(source || '(no source)')}`;
+    const clicksSql = `WITH ${sql}
+        SELECT cl.ts AS click_ts, cl.current_url, cl.client_ip, cl.email, cl.name, cl.contact_id,
+               p.event_time AS purchased_at, p.metadata->>'source' AS purchase_source
+        FROM clicks cl
         LEFT JOIN LATERAL (
             SELECT e.event_time, e.metadata FROM events e
-            WHERE e.event_type='purchases' AND e.email IS NOT NULL
-                  AND lower(e.email) = lower(c.email)
-                  AND e.event_time >= v.timestamp${upperBound}
+            WHERE e.event_type = 'purchases' AND e.email IS NOT NULL AND lower(e.email) = cl.email
+                  AND e.event_time >= cl.ts${win ? ` AND e.event_time <= cl.ts + interval '1 day' * ${win}` : ''}
             ORDER BY e.event_time ASC LIMIT 1
         ) p ON true
-        WHERE lower(v.attribution->>'traffic_source') = 'email' AND ${sourceCond}
-        ORDER BY v.timestamp DESC
+        WHERE ${srcCond}
+        ORDER BY cl.ts DESC
         LIMIT 500`;
     // Funnel-stage breakdown: of the people who clicked this email source, how far
     // through the funnel are they overall (distinct people who reached each stage).
     // Post-webinar emails go to people who already registered/attended, so this is
     // their audience composition + drop-off, not strictly "stages after the click".
-    const funnelSql = `
-        WITH clickers AS (
-            SELECT DISTINCT lower(c.email) AS email
-            FROM tracking_page_visits v
-            JOIN tracking_contacts c ON c.contact_id = v.contact_id
-            WHERE lower(v.attribution->>'traffic_source') = 'email' AND ${sourceCond}
-                  AND c.email IS NOT NULL
+    const funnelSql = `WITH ${sql}, clickers AS (
+            SELECT DISTINCT cl.email FROM clicks cl WHERE ${srcCond} AND cl.email IS NOT NULL
         )
         SELECT
             count(*)::int AS clickers,
@@ -8251,19 +8340,19 @@ async function getEmailReportClicks(funnel, source, windowDays) {
             FROM events e WHERE e.email IS NOT NULL AND lower(e.email) = cl.email
         ) ev ON true`;
     const [clicksRes, funnelRes] = await Promise.all([
-        sb.rpc('ai_run_sql', { query: sql }),
+        sb.rpc('ai_run_sql', { query: clicksSql }),
         sb.rpc('ai_run_sql', { query: funnelSql }),
     ]);
     const clicks = emailReportRows(clicksRes);
     const people = new Set(clicks.map(c => (c.email || c.contact_id))).size;
     const buyers = new Set(clicks.filter(c => c.purchased_at).map(c => c.email)).size;
     const funnelStats = emailReportRows(funnelRes)[0] || null;
-    return { source: source || '(no source)', window_days: win || null, total_clicks: clicks.length, people, buyers, funnel: funnelStats, clicks };
+    return { source: source || '(no source)', from, to, window_days: win || null, total_clicks: clicks.length, people, buyers, funnel: funnelStats, clicks };
 }
 
 app.get('/api/crm/email-report/clicks', dashboardLimiter, requireAuth, async (req, res) => {
     try {
-        res.json(await getEmailReportClicks(req.funnel, req.query.source, req.query.window));
+        res.json(await getEmailReportClicks(req.funnel, req.query.source, { windowDays: req.query.window, from: req.query.from, to: req.query.to }));
     } catch (err) {
         console.error('❌ GET /api/crm/email-report/clicks error:', err.message);
         res.status(500).json({ error: 'Internal server error' });

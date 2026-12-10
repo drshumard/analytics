@@ -20,7 +20,7 @@ import Records from "./v4/Records";
 import { Workspace, pageName } from "./v4/Workspace";
 import { Activity, People, EmailReport } from "./v4/Reports";
 import { AdReport } from "./v4/AdReport";
-import { Choice, PeriodControl, LensControl } from "./v4/Filters";
+import { Choice, PeriodControl, PeriodStepper, LensControl } from "./v4/Filters";
 import { Access } from "./v4/Access";
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
 import "./v4/theme.css";
@@ -358,10 +358,22 @@ const api = {
     if (!res.ok) throw new Error(`Failed to fetch CRM stats: ${res.status}`);
     return res.json();
   },
-  async getEmailReport(funnel, signal) {
+  async getEmailReport(funnel, from, to, signal) {
     const headers = await getAuthHeaders(funnel);
-    const res = await fetch(`${API_BASE}/api/crm/email-report`, { headers, signal });
+    const res = await fetch(`${API_BASE}/api/crm/email-report?from=${from}&to=${to}`, { headers, signal });
     if (!res.ok) throw new Error(`Failed to fetch email report: ${res.status}`);
+    return res.json();
+  },
+  async getEmailCheckoutPages() {
+    const headers = await getAuthHeaders();
+    const res = await fetch(`${API_BASE}/api/email-checkout-pages`, { headers });
+    if (!res.ok) throw new Error(`Failed: ${res.status}`);
+    return res.json();
+  },
+  async setEmailCheckoutPages(pages) {
+    const headers = await getAuthHeaders();
+    const res = await fetch(`${API_BASE}/api/email-checkout-pages`, { method: "PUT", headers, body: JSON.stringify({ pages }) });
+    if (!res.ok) { const e = await res.json().catch(() => ({})); throw new Error(e.error || `Failed: ${res.status}`); }
     return res.json();
   },
   async getAdReport(funnel, from, to, signal) {
@@ -371,9 +383,9 @@ const api = {
     if (!res.ok) throw new Error(body.error || `Failed to fetch ad report: ${res.status}`);
     return body;
   },
-  async getEmailReportClicks(source) {
+  async getEmailReportClicks(source, from, to) {
     const headers = await getAuthHeaders();
-    const res = await fetch(`${API_BASE}/api/crm/email-report/clicks?source=${encodeURIComponent(source)}`, { headers });
+    const res = await fetch(`${API_BASE}/api/crm/email-report/clicks?source=${encodeURIComponent(source)}&from=${from || ""}&to=${to || ""}`, { headers });
     if (!res.ok) throw new Error(`Failed to fetch clicks: ${res.status}`);
     return res.json();
   },
@@ -693,6 +705,7 @@ export default function App() {
   const [crmSalesPage, setCrmSalesPage] = useState("");   // sales-page filter (label) or ""
   const [salesPages, setSalesPages] = useState(null);     // { map, isDefault, default } or null
   const [salesEditorOpen, setSalesEditorOpen] = useState(false);
+  const [checkoutEditorOpen, setCheckoutEditorOpen] = useState(false);
   const [crmLoading, setCrmLoading] = useState(true);
   const [crmError, setCrmError] = useState("");
   const [crmRevision, setCrmRevision] = useState(0);
@@ -1072,21 +1085,6 @@ export default function App() {
       setCrmContact(data);
     } catch (e) { if (request === reportDetailRequest.current) flash(e.message, "err"); }
   };
-  useEffect(() => {
-    if (!session || authLoading || view !== "emailreport") return;
-    const controller = new AbortController();
-    setEmailReportLoading(true);
-    setEmailReportError("");
-    api.getEmailReport(activeFunnel, controller.signal).then(report => {
-      if (!controller.signal.aborted) setEmailReport(report);
-    }).catch(() => {
-      if (!controller.signal.aborted) {
-        setEmailReport(null);
-        setEmailReportError("The email report could not be loaded for this workspace.");
-      }
-    }).finally(() => { if (!controller.signal.aborted) setEmailReportLoading(false); });
-    return () => controller.abort();
-  }, [session?.user?.id, authLoading, view, activeFunnel, emailReportRevision]);
   const closeEmailDrill = () => {
     reportDetailRequest.current += 1;
     setEmailDrill(null);
@@ -1096,7 +1094,7 @@ export default function App() {
     setEmailDrillLoading(true);
     setEmailDrill({ source, clicks: [] });
     try {
-      const result = await api.getEmailReportClicks(source);
+      const result = await api.getEmailReportClicks(source, emailReport?.from, emailReport?.to);
       if (request === reportDetailRequest.current) setEmailDrill(result);
     } catch (e) {
       if (request === reportDetailRequest.current) { flash(e.message, "err"); setEmailDrill(null); }
@@ -1328,6 +1326,23 @@ export default function App() {
     }).finally(() => { if (!controller.signal.aborted) setAdReportLoading(false); });
     return () => controller.abort();
   }, [session?.user?.id, authLoading, view, activeFunnel, adFrom, adTo, adReportRevision]);
+  const emailFrom = view === "emailreport" ? new Date(reportPeriod.start).toISOString().slice(0, 10) : null;
+  const emailTo = view === "emailreport" ? new Date(reportPeriod.end).toISOString().slice(0, 10) : null;
+  useEffect(() => {
+    if (!session || authLoading || view !== "emailreport") return;
+    const controller = new AbortController();
+    setEmailReportLoading(true);
+    setEmailReportError("");
+    api.getEmailReport(activeFunnel, emailFrom, emailTo, controller.signal).then(report => {
+      if (!controller.signal.aborted) setEmailReport(report);
+    }).catch(() => {
+      if (!controller.signal.aborted) {
+        setEmailReport(null);
+        setEmailReportError("The email report could not be loaded for this workspace.");
+      }
+    }).finally(() => { if (!controller.signal.aborted) setEmailReportLoading(false); });
+    return () => controller.abort();
+  }, [session?.user?.id, authLoading, view, activeFunnel, emailFrom, emailTo, emailReportRevision]);
   const tableRows = recordDateRange ? viewMetrics.filter(row => {
     const time = dayTime(row.date);
     return time >= recordDateRange.start && time <= recordDateRange.end;
@@ -1381,6 +1396,12 @@ export default function App() {
   function changeReportScope(filter, range) {
     setReportScope({ filter, range });
     clearSelection();
+  }
+  // Move the report window back/forward by its own length; never past today.
+  function stepReportPeriod(dir) {
+    const len = reportPeriod.length * DAY;
+    const start = reportPeriod.start + dir * len;
+    changeReportScope("custom", [pickerDay(start), pickerDay(Math.min(start + len - DAY, reportPeriod.today))]);
   }
 
   useEffect(() => { clearSelection(); }, [activeFunnel, clearSelection]);
@@ -1631,7 +1652,9 @@ export default function App() {
       relativeTime={crmRelTime} loading={crmLoading} error={crmError} onRetry={() => setCrmRevision(v => v+1)} />}
     {view === "reports" && <AdReport report={adReport} loading={adReportLoading} error={adReportError} onRefresh={() => setAdReportRevision(v => v+1)}
       variant={variantFilter} controls={<>{periodControl}{variantControl}</>} />}
-    {view === "emailreport" && <EmailReport report={emailReport} loading={emailReportLoading} error={emailReportError} onRefresh={() => setEmailReportRevision(v => v+1)} onOpen={openEmailDrill} />}
+    {view === "emailreport" && <EmailReport report={emailReport} loading={emailReportLoading} error={emailReportError} onRefresh={() => setEmailReportRevision(v => v+1)}
+      controls={<>{periodControl}{dateFilter !== "all" && <PeriodStepper label={periodLabel(reportPeriod.start, reportPeriod.end, true)} canNext={reportPeriod.end < reportPeriod.today} onStep={stepReportPeriod} />}</>}
+      onConfigure={isAdmin ? () => setCheckoutEditorOpen(true) : null} />}
     <AnalystChat key={session.user.id + ":" + activeFunnel} flash={flash} activeFunnel={activeFunnel}
       userId={session.user.id} fullPage={view === "chat"} quickOpen={quickInsightsOpen}
       onExpand={() => navigateTo("chat")} onClose={() => setQuickInsightsOpen(false)}
@@ -1661,6 +1684,7 @@ export default function App() {
       {overviewEditorScope === preferenceScope && <OverviewCardsEditor key={preferenceScope} catalog={overviewOptions} selected={chosenOverviewCards}
         onSave={saveOverviewCards} onCancel={() => setOverviewEditorScope(null)} />}
       {summaryEditorScope === preferenceScope && <SummaryEditor key={preferenceScope} cards={summaryCards} customs={customs} onSave={saveSummaryCards} onCancel={() => setSummaryEditorScope(null)} />}
+      {checkoutEditorOpen && <CheckoutPagesModal flash={flash} onClose={() => setCheckoutEditorOpen(false)} onSaved={() => setEmailReportRevision(v => v+1)} />}
       {salesEditorOpen && <SalesPagesModal flash={flash} onClose={() => setSalesEditorOpen(false)} onSaved={() => { setSalesPages(null); setCrmSalesPage(""); }} />}
       {toast && (<div className="fi toast-el" role={toast.type === "ok" ? "status" : "alert"} aria-live="polite" style={{ ...S.toast, borderLeft: `3px solid ${toast.type === "ok" ? "#0A7F43" : "#B42318"}` }}><I d={toast.type === "ok" ? "M20 6L9 17l-5-5" : "M12 2a10 10 0 100 20 10 10 0 000-20zM12 8v4M12 16h.01"} size={16} stroke={toast.type === "ok" ? "#0A7F43" : "#B42318"} sw={2.2} />{toast.msg}</div>)}
     </>;
@@ -1849,6 +1873,57 @@ function RegPageMapModal({ flash, onClose, onSaved }) {
         <label style={{ marginRight: "auto", display: "flex", alignItems: "center", gap: 7, fontSize: 13, color: "var(--ds-gray-700)", cursor: "pointer" }}><PanelCheckbox checked={recount} onCheckedChange={checked => setRecount(checked)} />Recount past days too</label>
           <PanelButton variant="ghost" size="sm" type="button" disabled={saving} onClick={onClose}>Cancel</PanelButton>
           <PanelButton variant="default" size="sm" type="button" disabled={saving || rows === null} onClick={save}>{saving ? "Saving…" : "Save"}</PanelButton>
+      </div>
+    </WorkflowPanel>
+  );
+}
+
+// Email-only checkout pages: a plain URL list, as many as needed. Every visit to
+// them (and the purchases that follow) is reported on the Email report.
+function CheckoutPagesModal({ flash, onClose, onSaved }) {
+  const [rows, setRows] = useState(null); // [url]
+  const [saving, setSaving] = useState(false);
+  useEffect(() => {
+    api.getEmailCheckoutPages()
+      .then(r => setRows(r.pages?.length ? r.pages : [""]))
+      .catch(e => { flash(e.message, "err"); setRows([""]); });
+  }, []);
+  const update = (i, v) => setRows(rs => rs.map((url, j) => j === i ? v : url));
+  // Pasting several URLs (one per line or comma-separated) into a row adds them all.
+  const paste = (i, e) => {
+    const urls = e.clipboardData.getData("text").split(/[\s,]+/).filter(Boolean);
+    if (urls.length < 2) return;
+    e.preventDefault();
+    setRows(rs => [...rs.slice(0, i), ...urls, ...rs.slice(i + 1)]);
+  };
+  const save = async () => {
+    setSaving(true);
+    try {
+      const r = await api.setEmailCheckoutPages(rows.map(u => u.trim()).filter(Boolean));
+      flash(r.pages.length ? `${r.pages.length} checkout page${r.pages.length === 1 ? "" : "s"} saved` : "Checkout pages cleared");
+      onSaved && onSaved(); onClose();
+    } catch (e) { flash(e.message, "err"); }
+    finally { setSaving(false); }
+  };
+  return (
+    <WorkflowPanel title="Email checkout pages" description="Checkout pages that only email links point to. Every visit to these URLs, and any purchase after it, counts on the Email report. Query strings are ignored, so one URL covers every link to that page." onDismiss={onClose} busy={saving}>
+      <div className="wf-body">
+        {rows === null ? <div style={{ color: "var(--ds-gray-600)" }}>Loading…</div> : (
+          <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+            {rows.map((url, i) => (
+              <div className="repeater-row" key={i} style={{ display: "flex", gap: 8, alignItems: "center" }}>
+                <PanelInput aria-label={`Checkout page URL ${i + 1}`} style={{ flex: 1, minWidth: 0 }} placeholder="https://drshumardworkshop.com/checkout-email" value={url} onChange={e => update(i, e.target.value)} onPaste={e => paste(i, e)} />
+                <PanelButton variant="ghost" size="icon-sm" type="button" aria-label={`Remove checkout page ${i + 1}`} onClick={() => setRows(rs => rs.filter((_, j) => j !== i))} title="Remove">✕</PanelButton>
+              </div>
+            ))}
+            <PanelButton variant="outline" size="sm" type="button" style={{ alignSelf: "flex-start" }} onClick={() => setRows(rs => [...rs, ""])}>+ Add page</PanelButton>
+            <div style={{ fontSize: 12, color: "var(--ds-gray-600)" }}>Tip: paste a list of URLs into any box to add them all at once.</div>
+          </div>
+        )}
+      </div>
+      <div className="wf-actions">
+        <PanelButton variant="ghost" size="sm" type="button" disabled={saving} onClick={onClose}>Cancel</PanelButton>
+        <PanelButton variant="default" size="sm" type="button" disabled={saving || rows === null} onClick={save}>{saving ? "Saving…" : "Save"}</PanelButton>
       </div>
     </WorkflowPanel>
   );
