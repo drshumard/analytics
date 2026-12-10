@@ -1652,7 +1652,7 @@ export default function App() {
       relativeTime={crmRelTime} loading={crmLoading} error={crmError} onRetry={() => setCrmRevision(v => v+1)} />}
     {view === "reports" && <AdReport report={adReport} loading={adReportLoading} error={adReportError} onRefresh={() => setAdReportRevision(v => v+1)}
       variant={variantFilter} controls={<>{periodControl}{variantControl}</>} />}
-    {view === "emailreport" && <EmailReport report={emailReport} loading={emailReportLoading} error={emailReportError} onRefresh={() => setEmailReportRevision(v => v+1)} onOpen={openEmailDrill}
+    {view === "emailreport" && <EmailReport report={emailReport} loading={emailReportLoading} error={emailReportError} onRefresh={() => setEmailReportRevision(v => v+1)}
       controls={<>{periodControl}{dateFilter !== "all" && <PeriodStepper label={periodLabel(reportPeriod.start, reportPeriod.end, true)} canNext={reportPeriod.end < reportPeriod.today} onStep={stepReportPeriod} />}</>}
       onConfigure={isAdmin ? () => setCheckoutEditorOpen(true) : null} />}
     <AnalystChat key={session.user.id + ":" + activeFunnel} flash={flash} activeFunnel={activeFunnel}

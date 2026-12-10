@@ -2,7 +2,6 @@ import { useMemo } from "react";
 import {
   ChevronLeft,
   ChevronRight,
-  Mail,
   Radio,
   RefreshCw,
   Search,
@@ -267,13 +266,6 @@ export function People({
 const pctText = (n) => (n == null ? "—" : n + "%");
 const pagePath = (url) => url.replace(/^https?:\/\/(www\.)?/, "");
 const shortDay = new Intl.DateTimeFormat("en-US", { weekday: "short", month: "short", day: "numeric", timeZone: "UTC" });
-const EMAIL_SOURCE_COLUMNS = [
-  ["clicks", "Clicks", (r) => count(r.clicks)],
-  ["people", "People", (r) => count(r.people)],
-  ["reached_checkout", "Reached checkout", (r) => count(r.reached_checkout)],
-  ["buyers", "Buyers", (r) => count(r.buyers)],
-  ["conversion", "Conversion", (r) => pctText(r.conversion)],
-];
 const CHECKOUT_COLUMNS = [
   ["visitors", "Visitors", (r) => count(r.visitors)],
   ["visits", "Page views", (r) => count(r.visits)],
@@ -322,7 +314,7 @@ function EmailTable({ label, columns, rows, rowKey, renderName, total, empty }) 
   );
 }
 
-export function EmailReport({ report, loading, error, onRefresh, onOpen, controls, onConfigure }) {
+export function EmailReport({ report, loading, error, onRefresh, controls, onConfigure }) {
   const t = report?.totals;
   const checkoutTotal = t && {
     visitors: t.checkout_visitors, visits: t.checkout_visits, buyers: t.checkout_buyers,
@@ -366,22 +358,7 @@ export function EmailReport({ report, loading, error, onRefresh, onOpen, control
         <State loading={loading || !report} error={error} onRetry={onRefresh} />
       ) : (
         <>
-          <h2 className="v4-report-subhead">By email source</h2>
-          <EmailTable
-            label="Source"
-            columns={EMAIL_SOURCE_COLUMNS}
-            rows={report.sources}
-            rowKey={(r) => r.source}
-            total={t}
-            empty="No email clicks in this range."
-            renderName={(r) => (
-              <button type="button" onClick={() => onOpen(r.source)} title="See every click">
-                <Mail size={15} aria-hidden="true" />
-                <span>{r.source === "(no source)" ? "Unspecified source" : r.source}</span>
-              </button>
-            )}
-          />
-          <div className="v4-ad-bar v4-email-section">
+          <div className="v4-ad-bar">
             <h2 className="v4-report-subhead">Email checkout pages</h2>
             {onConfigure && report.pages.length > 0 && (
               <div className="v4-report-tools">
