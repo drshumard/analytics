@@ -280,24 +280,33 @@ of the account), `fb_ad_daily` (Meta spend per ad per LA day), `reg_attribution`
 
 ### 5.2 Email report (Workspace › Email report, main funnel only)
 
-- **Clicks.** Email links carry `he=<email>&el=<source>&htrafficsource=email`.
-  shumard.js keeps `el`/`htrafficsource` in localStorage, so every later page
-  view is tagged too. Since 2026-12-10 the tracker sends `email_click: true` on
-  the ONE pageview that opened the link; `/api/sg/pageview` stores it on that
-  visit's attribution only (`"true"`). A click = flagged visit, or (for older
-  data) the person's first tagged visit per source. Don't count raw tagged
-  visits: one browser produced 335 "clicks".
-- **Email checkout pages.** `app_settings.email_checkout_pages` = URL array
-  (`GET/PUT /api/email-checkout-pages`, admin; panel from the report header).
-  Matched by `lower(rtrim(split_part(split_part(url,'?',1),'#',1),'/'))`
-  (`EMAIL_PAGE_SQL`), backed by `idx_tracking_visits_page`
-  (`db/migration_email_checkout_index.sql`). Every visit counts, tagged or not.
-- **Report.** `GET /api/crm/email-report?from&to` (LA days) → totals, `days`,
-  `sources`, `pages`. Buyers = purchased at/after the click or checkout visit
-  (optional `window` days). "Reached checkout" = clicker who later visited an
-  email checkout page. Drill: `/api/crm/email-report/clicks?source&from&to`.
-  Email clicks use `idx_tracking_visits_email_clicks` (partial index).
-  Also the AI tool `get_email_report` (optional from/to).
+- **Click** = a person opening an email link to a page on an LA day (repeat opens
+  of that page that day count once). Two link kinds:
+  - **GHL**: `utm_source=email` stays in the landing URL (UTMs aren't stripped),
+    so that visit is the click, history included. Partial index
+    `idx_tracking_visits_email_utm` (`db/migration_email_utm_index.sql`); the
+    query must repeat its predicate verbatim (`EMAIL_UTM_SQL`).
+  - **el/htrafficsource**: the tracker strips these and keeps them in
+    localStorage, so later views look tagged too. Since 2026-12-10 shumard.js sends
+    `email_click: true` on the opening pageview (stored on that visit only);
+    before that, the person's first tagged visit per `el` source stands in.
+    Partial index `idx_tracking_visits_email_clicks`.
+  Don't count raw tagged visits (one browser produced 335 "clicks").
+- **Names**: `utm_campaign › utm_content` (shown as "Named emails"), else
+  `hcategory`, else the `el` source. Most GHL links carry none, and no `he=`, so
+  ~90% of clickers are anonymous and their purchases can't be matched — the
+  report tells the team to add `utm_campaign`, `utm_content`, `he={{contact.email}}`.
+- **Email checkout pages**: `app_settings.email_checkout_pages` = URL array
+  (`GET/PUT /api/email-checkout-pages`, admin). Matched by `EMAIL_PAGE_SQL`
+  (normalised URL), index `idx_tracking_visits_page`. Every visit counts.
+- **API**: `GET /api/crm/email-report?from&to[&window]` → totals, `days`,
+  `landing_pages`, `emails` (with `named`), `pages`. Bought = purchased after the
+  click (purchases hash-joined per email; per-row subqueries time out). Drill:
+  `/api/crm/email-report/clicks?page|label&from&to` (500 most recent + funnel
+  reach). AI tool `get_email_report` (optional from/to).
+- **UI**: `frontend/v4/EmailReport.jsx` + `email-report.css`: totals, clicks
+  chart (day/week/month bars, buyers overlaid), click→purchase funnel, landing
+  pages, named emails, checkout pages, day table; period picker + stepper.
 
 ## 6. Auth & access
 
