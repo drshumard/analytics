@@ -112,7 +112,6 @@
   height: 3.625rem;
 }
 .v4-contact-results strong,
-.v4-email-list strong,
 .v4-timeline strong {
   font-weight: 550;
 }
@@ -157,8 +156,7 @@
   border: none;
   padding-left: 0;
 }
-.v4-email-totals dt,
-.v4-source-data small {
+.v4-email-totals dt {
   font-size: max(12px, 0.8125rem);
   color: #636b78;
 }
@@ -166,43 +164,6 @@
   font-size: clamp(1.625rem, 3vw, 2.625rem);
   letter-spacing: -0.05em;
   font-weight: 530;
-}
-.v4-email-list {
-  border-top: 1px solid #dee2e9;
-  margin-top: 0.75rem;
-}
-.v4-email-list button {
-  display: flex;
-  align-items: center;
-  text-align: left;
-  gap: 1.5rem;
-  padding: 1rem 0.5rem;
-  width: 100%;
-  border-bottom: 1px solid #e4e6ec;
-}
-.v4-email-list button:hover {
-  background: #f7f8fc;
-}
-.v4-source-name {
-  display: flex;
-  gap: 0.75rem;
-  align-items: center;
-  flex: 1;
-}
-.v4-source-name svg {
-  color: #576ab0;
-}
-.v4-source-data {
-  display: flex;
-  gap: 1.5625rem;
-}
-.v4-source-data > span {
-  min-width: 3.125rem;
-  display: grid;
-  font-size: 0.9375rem;
-}
-.v4-source-data small {
-  font-size: max(11px, 0.75rem);
 }
 .v4-timeline {
   display: grid;
@@ -306,18 +267,6 @@
   .v4-email-totals div:not(:first-child) { padding-left: 7px; }
   .v4-email-totals dt { font-size: 11px; }
   .v4-email-totals dd { font-size: 21px; overflow-wrap: anywhere; }
-  .v4-email-list button {
-    padding: 12px 4px;
-    display: grid;
-    grid-template-columns: 1fr auto;
-    gap: 10px;
-  }
-  .v4-source-data {
-    grid-row: 2;
-    grid-column: 1/-1;
-    justify-content: space-between;
-    gap: 8px;
-  }
   .v4-timeline h2 {
     font-size: 14px;
     color: #485366;
@@ -381,9 +330,23 @@
   .v4-ad-totals div:nth-child(4) { border: none; padding-left: 0; }
   .v4-ad-row th { min-width: 11rem; max-width: 13rem; }
   .v4-ad-report .v4-report-head { flex-direction: column; align-items: flex-start; }
+  .v4-ad-report .v4-report-head p { grid-row: 2; }
+  .v4-ad-report .v4-report-head > .v4-report-tools { grid-column: 1 / -1; grid-row: 3; max-width: none; flex-wrap: wrap; justify-content: flex-start; margin-top: 8px; }
   .v4-ad-table thead th:first-child,
   .v4-ad-row th { position: sticky; left: 0; z-index: 1; background: #fff; box-shadow: 1px 0 0 #eceef2; }
   .v4-ad-campaign th { background: #fafbfc; }
   .v4-ad-table thead th:first-child { z-index: 4; }
   .v4-ad-total th { z-index: 3; }
 }
+
+/* Email report: three stacked tables, so each scrolls within a shorter box. */
+.v4-email-scroll { max-height: min(32rem, calc(100dvh - var(--v4-navbar-height) - 1.5rem)); }
+.v4-email-section { margin-top: 2rem; }
+.v4-ad-row th button > svg:first-child { color: #576ab0; transform: none; }
+.v4-email-page { color: inherit; text-decoration: underline; text-decoration-color: #c9ced7; text-underline-offset: 3px; overflow-wrap: anywhere; }
+.v4-email-page:hover { text-decoration-color: currentColor; }
+.v4-email-none { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: 1.25rem 0; border-block: 1px solid #dce0e7; color: #4b5463; font-size: max(12px, 0.875rem); }
+.v4-email-none p { max-width: 40rem; margin: 0; }
+@media (max-width: 760px) { .v4-email-none { flex-direction: column; align-items: flex-start; } }
+.v4-period-stepper { display: inline-flex; align-items: center; gap: 0.375rem; }
+.v4-period-stepper span { min-width: 7.5rem; text-align: center; font-size: max(12px, 0.875rem); font-weight: 500; color: #1d2430; font-variant-numeric: tabular-nums; white-space: nowrap; }

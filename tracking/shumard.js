@@ -230,6 +230,9 @@
   function captureClickParams() {
     var p = getUrlParams();
     var changed = false;
+    /* This pageview IS the email click (the params are still in the URL). Later
+       pageviews keep the stored source but aren't clicks. Sent once, see sendPageview. */
+    if (p.el || p.htrafficsource) store.processedData.emailClick = true;
     if (p.el && store.source.source !== p.el) { store.source.source = p.el; changed = true; }
     if (p.htrafficsource) {
       var ts = String(p.htrafficsource).toLowerCase();   // normalize so 'Email' == 'email' downstream
@@ -300,7 +303,9 @@
   function sendPageview() {
     if (store.processedData.pageSent) return;
     store.processedData.pageSent = true;
-    send('/sg/pageview', buildPayload());
+    var click = store.processedData.emailClick;
+    store.processedData.emailClick = false;
+    send('/sg/pageview', buildPayload(click ? { email_click: true } : null));
   }
 
   function sendLead(fields) {

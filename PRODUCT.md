@@ -278,6 +278,27 @@ of the account), `fb_ad_daily` (Meta spend per ad per LA day), `reg_attribution`
 
 ---
 
+### 5.2 Email report (Workspace › Email report, main funnel only)
+
+- **Clicks.** Email links carry `he=<email>&el=<source>&htrafficsource=email`.
+  shumard.js keeps `el`/`htrafficsource` in localStorage, so every later page
+  view is tagged too. Since 2026-12-10 the tracker sends `email_click: true` on
+  the ONE pageview that opened the link; `/api/sg/pageview` stores it on that
+  visit's attribution only (`"true"`). A click = flagged visit, or (for older
+  data) the person's first tagged visit per source. Don't count raw tagged
+  visits: one browser produced 335 "clicks".
+- **Email checkout pages.** `app_settings.email_checkout_pages` = URL array
+  (`GET/PUT /api/email-checkout-pages`, admin; panel from the report header).
+  Matched by `lower(rtrim(split_part(split_part(url,'?',1),'#',1),'/'))`
+  (`EMAIL_PAGE_SQL`), backed by `idx_tracking_visits_page`
+  (`db/migration_email_checkout_index.sql`). Every visit counts, tagged or not.
+- **Report.** `GET /api/crm/email-report?from&to` (LA days) → totals, `days`,
+  `sources`, `pages`. Buyers = purchased at/after the click or checkout visit
+  (optional `window` days). "Reached checkout" = clicker who later visited an
+  email checkout page. Drill: `/api/crm/email-report/clicks?source&from&to`.
+  Email clicks use `idx_tracking_visits_email_clicks` (partial index).
+  Also the AI tool `get_email_report` (optional from/to).
+
 ## 6. Auth & access
 
 - **Supabase Auth** (email+password, Google OAuth). Frontend uses supabase-js;

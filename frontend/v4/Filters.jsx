@@ -3,6 +3,8 @@ import {
   CalendarDays,
   Check,
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   Columns3,
   Filter,
   ListFilter,
@@ -214,5 +216,20 @@ export function LensControl({
         </DropdownMenuContent>
       </DropdownMenu>
     </>
+  );
+}
+
+// Steps the selected range back or forward by its own length (forward stops at today).
+export function PeriodStepper({ label, onStep, canNext }) {
+  return (
+    <div className="v4-period-stepper" role="group" aria-label="Change period">
+      <Button variant="outline" size="icon" aria-label="Previous period" onClick={() => onStep(-1)}>
+        <ChevronLeft />
+      </Button>
+      <span aria-live="polite">{label}</span>
+      <Button variant="outline" size="icon" aria-label="Next period" disabled={!canNext} onClick={() => onStep(1)}>
+        <ChevronRight />
+      </Button>
+    </div>
   );
 }
