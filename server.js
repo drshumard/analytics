@@ -8172,8 +8172,9 @@ async function getEmailReportData(funnel, windowDays) {
         sb.rpc('ai_run_sql', { query: totalsSql }),
     ]);
     // Funnels without visitor tracking (only the main funnel's schema has the
-    // tracking tables) have no email clicks: an empty report, not an error.
-    const missing = (r) => /does not exist|could not find the table/i.test(r.error?.message || r.data?.error || '');
+    // tracking tables; native lacks even ai_run_sql) have no email clicks: an
+    // empty report, not an error.
+    const missing = (r) => /does not exist|could not find the (table|function)/i.test(r.error?.message || r.data?.error || '');
     if (missing(r1) || missing(r2)) {
         return { sources: [], totals: { clicks: 0, people: 0, buyers: 0, conversion: 0, window_days: win || null } };
     }
